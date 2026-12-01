@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
@@ -27,7 +27,6 @@ class CreditNoteLedgerIntegrityTests(SimpleTestCase):
         self.user = SimpleNamespace(username="finance-checker", is_authenticated=True)
         self.invoice_manager = Mock()
         self.invoice_manager.get.return_value = self.invoice
-        self.invoice_manager.select_for_update.return_value = self.locked_queryset
 
     @patch("nht_sacco.apps.accounting.services.AuditLog.objects.create")
     @patch("nht_sacco.apps.accounting.services.JournalLine.objects.create")
