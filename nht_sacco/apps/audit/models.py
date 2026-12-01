@@ -214,14 +214,24 @@ class SecurityAlert(models.Model):
     def acknowledge(self, user):
         if self.status == SecurityAlertStatus.RESOLVED:
             raise ValidationError(_('A resolved alert cannot be acknowledged.'))
+        previous_status = self.status
         self.status = SecurityAlertStatus.ACKNOWLEDGED
         self.acknowledged_by = user
         self.acknowledged_at = timezone.now()
         self.save(update_fields=['status', 'acknowledged_by', 'acknowledged_at', 'updated_at'])
+        AuditLog.log_action(
+            actor=user, action=AuditAction.UPDATE, entity_type='SECURITY_ALERT',
+            entity_id=self.pk, change_details={'transition': 'ACKNOWLEDGED', 'previous_status': previous_status},
+        )
 
     def resolve(self, user, note=''):
+        previous_status = self.status
         self.status = SecurityAlertStatus.RESOLVED
         self.resolved_by = user
         self.resolved_at = timezone.now()
         self.resolution_note = (note or '')[:500]
         self.save(update_fields=['status', 'resolved_by', 'resolved_at', 'resolution_note', 'updated_at'])
+        AuditLog.log_action(
+            actor=user, action=AuditAction.UPDATE, entity_type='SECURITY_ALERT',
+            entity_id=self.pk, change_details={'transition': 'RESOLVED', 'previous_status': previous_status, 'resolution_note': self.resolution_note},
+        )
