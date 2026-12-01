@@ -169,6 +169,8 @@ class AccountingService:
         )
 
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
         return entry
 
     @classmethod
@@ -327,6 +329,8 @@ class AccountingService:
         )
 
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
         expense.journal_entry = entry
         expense.status = 'APPROVED'
         expense.approved_by = user
