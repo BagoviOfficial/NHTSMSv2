@@ -28,7 +28,7 @@ from nht_sacco.apps.notifications.models import (
     CommunicationPreference,
     Announcement,
 )
-from nht_sacco.apps.audit.models import AuditLog
+from nht_sacco.apps.audit.models import AuditLog, SecurityAlert
 
 
 class UserManagementSerializer(serializers.ModelSerializer):
@@ -773,3 +773,20 @@ class AuditLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = AuditLog
         fields = ['id', 'actor_username', 'action', 'entity_type', 'entity_id', 'ip_address', 'outcome', 'change_details', 'timestamp']
+
+
+class SecurityAlertSerializer(serializers.ModelSerializer):
+    acknowledged_by_name = serializers.CharField(source='acknowledged_by.username', read_only=True, default='')
+    resolved_by_name = serializers.CharField(source='resolved_by.username', read_only=True, default='')
+
+    class Meta:
+        model = SecurityAlert
+        fields = [
+            'id', 'dedupe_key', 'category', 'severity', 'status', 'title',
+            'summary', 'actor_id_snapshot', 'source_event_ids',
+            'occurrence_count', 'first_seen', 'last_seen',
+            'acknowledged_by_name', 'acknowledged_at',
+            'resolved_by_name', 'resolved_at', 'resolution_note',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
