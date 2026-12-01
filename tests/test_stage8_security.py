@@ -263,11 +263,13 @@ class TestAuditAndFinancialImmutability:
             reference='SEC-REF-01',
             narration="Fee collection",
             posted_by=member_victim,
-            is_posted=True
+            is_posted=False
         )
         JournalLine.objects.create(journal_entry=entry, account=acc_bank, debit=Decimal("1000.00"), credit=Decimal("0.00"))
         JournalLine.objects.create(journal_entry=entry, account=acc_rev, debit=Decimal("0.00"), credit=Decimal("1000.00"))
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
 
         # Once posted, direct deletion must fail
         with pytest.raises(ValidationError) as exc_del:
