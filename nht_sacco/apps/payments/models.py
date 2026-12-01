@@ -275,6 +275,10 @@ class ReconciliationException(models.Model):
         UNDERPAYMENT = 'UNDERPAYMENT', _('Partial / Underpayment Balance Remaining')
         OVERPAYMENT = 'OVERPAYMENT', _('Overpayment Exceeding Invoice Total')
         AMOUNT_MISMATCH = 'AMOUNT_MISMATCH', _('Invoice Paid Amount Mismatch')
+        DUPLICATE_JOURNAL = 'DUPLICATE_JOURNAL', _('Multiple GL Journals for One Payment')
+        UNPOSTED_JOURNAL = 'UNPOSTED_JOURNAL', _('Payment Journal Is Not Posted')
+        UNBALANCED_JOURNAL = 'UNBALANCED_JOURNAL', _('Payment Journal Is Not Balanced')
+        JOURNAL_AMOUNT_MISMATCH = 'JOURNAL_AMOUNT_MISMATCH', _('Journal Amount Does Not Match Payment')
 
     class Status(models.TextChoices):
         OPEN = 'OPEN', _('Open / Requires Review')
