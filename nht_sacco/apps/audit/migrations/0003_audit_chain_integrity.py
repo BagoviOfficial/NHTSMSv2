@@ -5,6 +5,11 @@ from django.db import migrations, models
 import django.db.models.deletion
 
 
+def initialise_audit_chain_state(apps, schema_editor):
+    ChainState = apps.get_model('audit', 'AuditChainState')
+    ChainState.objects.get_or_create(pk=1, defaults={'last_hash': ''})
+
+
 def backfill_audit_chain(apps, schema_editor):
     AuditLog = apps.get_model('audit', 'AuditLog')
     ChainState = apps.get_model('audit', 'AuditChainState')
@@ -86,6 +91,7 @@ class Migration(migrations.Migration):
             name='event_hash',
             field=models.CharField(blank=True, default='', max_length=64),
         ),
+        migrations.RunPython(initialise_audit_chain_state, migrations.RunPython.noop),
         migrations.RunPython(backfill_audit_chain, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name='auditlog',
