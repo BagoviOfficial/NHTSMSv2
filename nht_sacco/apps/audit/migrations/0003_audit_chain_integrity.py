@@ -57,11 +57,17 @@ def install_postgres_immutability_trigger(apps, schema_editor):
         BEFORE UPDATE OR DELETE ON audit_log
         FOR EACH ROW EXECUTE FUNCTION nht_audit_log_reject_mutation();
     """)
+    schema_editor.execute("""
+        CREATE TRIGGER nht_audit_log_no_truncate
+        BEFORE TRUNCATE ON audit_log
+        FOR EACH STATEMENT EXECUTE FUNCTION nht_audit_log_reject_mutation();
+    """)
 
 
 def remove_postgres_immutability_trigger(apps, schema_editor):
     if schema_editor.connection.vendor != 'postgresql':
         return
+    schema_editor.execute("DROP TRIGGER IF EXISTS nht_audit_log_no_truncate ON audit_log;")
     schema_editor.execute("DROP TRIGGER IF EXISTS nht_audit_log_append_only ON audit_log;")
     schema_editor.execute("DROP FUNCTION IF EXISTS nht_audit_log_reject_mutation();")
 
