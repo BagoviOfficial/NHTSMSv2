@@ -22,9 +22,9 @@ class DarajaCallbackSecurityTests(TestCase):
         "nht_sacco.apps.payments.daraja.ConfigurationService.get_secret",
         return_value="configured-test-secret",
     )
-    @patch("nht_sacco.apps.payments.daraja.Payment.objects.filter")
-    def test_callback_uses_only_checkout_request_id_for_correlation(self, payment_filter, get_secret):
-        payment_filter.return_value.first.return_value = None
+    @patch("nht_sacco.apps.payments.daraja.Payment.objects.select_for_update")
+    def test_callback_uses_only_checkout_request_id_for_correlation(self, payment_select_for_update, get_secret):
+        payment_select_for_update.return_value.filter.return_value.first.return_value = None
         payload = {
             "Body": {
                 "stkCallback": {
@@ -38,7 +38,7 @@ class DarajaCallbackSecurityTests(TestCase):
         result = DarajaClient.process_stk_callback(payload, token="configured-test-secret")
 
         self.assertEqual(result["ResultCode"], 1)
-        payment_filter.assert_called_once_with(idempotency_key="checkout-id-123")
+        payment_select_for_update.return_value.filter.assert_called_once_with(idempotency_key="checkout-id-123")
 
     @override_settings(TESTING=False, MPESA_CALLBACK_TOKEN="configured-test-secret")
     @patch(
