@@ -116,3 +116,15 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Added `python manage.py verify_audit_chain` to recompute every event hash, validate predecessor links and compare the result with the stored chain head. Added regression tests for chain linking, head tracking and application-level mutation rejection.
 - Security boundary: this is tamper-evident and append-only for ordinary application/database roles, not cryptographically immutable against a database owner or infrastructure administrator who can disable triggers, rewrite rows and recompute the chain. Production should use a restricted application DB role, separate DB administration credentials, immutable/off-site backups and periodic externally anchored audit-chain checkpoints.
 - Verification status: static implementation review only. Run migrations, the audit test suite and the verification command against PostgreSQL before deployment; test that the runtime database role cannot alter triggers or truncate the audit table. No passing CI or runtime result is claimed.
+
+
+## Phase XIII — Privileged administrative activity monitoring
+
+- Added request middleware that records metadata for authenticated staff write operations across the application and staff access to sensitive identity, MFA, configuration, audit and Django administration routes.
+- Denied requests (HTTP 401/403) to sensitive administrative routes are recorded as security events, including unauthenticated attempts. Failed HTTP responses are distinguished from successful operations.
+- Each monitored request receives a server-generated `X-Request-ID`; the audit event records that identifier, HTTP method, path, status, actor role, source address, user-agent and elapsed time.
+- Request bodies, query strings, passwords, MFA codes, API tokens and response bodies are deliberately excluded. The middleware records activity metadata, not a full forensic copy of the request.
+- Role assignment audit events now record the target account, previous role, new role and whether the change represents an elevation into a designated privileged role. Account activation/deactivation events record before-and-after state.
+- Audit persistence failures are reported to application logging and do not replace a completed business response with an unrelated HTTP 500. This preserves service availability but means audit-pipeline health must be monitored operationally.
+- Added middleware regression tests for privileged writes, sensitive reads, denied access, public-read exclusion and audit-store failure handling.
+- Verification status: static review only. Run the audit and API test suites, validate middleware ordering under the deployed settings, and confirm logs are retained/alerted on. No passing CI or production runtime result is claimed.
