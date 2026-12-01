@@ -238,7 +238,7 @@ class AccountingService:
         locked_payment.confirmed_at = timezone.now()
         if raw_callback:
             locked_payment.raw_callback = raw_callback
-        locked_payment.save(update_fields=['status', 'provider_transaction_id', 'amount', 'confirmed_at', 'raw_callback'])
+        locked_payment.save(update_fields=['status', 'provider_transaction_id', 'confirmed_at', 'raw_callback'])
 
         # 4. Allocate payment to invoice
         locked_invoice.allocate_payment(amount_decimal)
