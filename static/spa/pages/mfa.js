@@ -63,7 +63,7 @@ export function MfaChallengePage({ branding, onVerified, notify }) {
                         <${MUI.TextField}
                             label="Authenticator code"
                             value=${token}
-                            onChange=${(event) => setToken(event.target.value.replace(/\\D/g, '').slice(0, 6))}
+                            onChange=${(event) => setToken(event.target.value.replace(/\D/g, '').slice(0, 6))}
                             inputProps=${{ inputMode: 'numeric', pattern: '[0-9]{6}', maxLength: 6, autoComplete: 'one-time-code' }}
                             fullWidth
                             required
