@@ -12,7 +12,7 @@ class AccountingService:
     @classmethod
     def get_or_create_current_period(cls, date_val=None):
         target_date = date_val or timezone.localdate()
-        closed_period = FinancialPeriod.objects.filter(
+        closed_period = FinancialPeriod.objects.select_for_update().filter(
             start_date__lte=target_date,
             end_date__gte=target_date,
             is_closed=True
@@ -20,7 +20,7 @@ class AccountingService:
         if closed_period:
             raise ValidationError(f"Cannot post to closed financial period '{closed_period.name}'.")
 
-        period = FinancialPeriod.objects.filter(
+        period = FinancialPeriod.objects.select_for_update().filter(
             start_date__lte=target_date,
             end_date__gte=target_date,
             is_closed=False
@@ -68,7 +68,8 @@ class AccountingService:
             period=period,
             reference=invoice.invoice_number,
             narration=f"Invoice issuance for {invoice.member.full_name} ({invoice.invoice_number})",
-            posted_by=user
+            posted_by=user,
+            is_posted=False,
         )
 
         # Dr Accounts Receivable (Total)
@@ -98,6 +99,8 @@ class AccountingService:
             )
 
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
         return entry
 
     @classmethod
@@ -145,7 +148,8 @@ class AccountingService:
             period=period,
             reference=payment.payment_reference,
             narration=f"Payment settlement for {payment.invoice.invoice_number} via {payment.get_method_display()}",
-            posted_by=posting_user
+            posted_by=posting_user,
+            is_posted=False,
         )
 
         # Dr Cash / M-Pesa
@@ -165,6 +169,8 @@ class AccountingService:
         )
 
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
         return entry
 
     @classmethod
@@ -302,7 +308,8 @@ class AccountingService:
             period=period,
             reference=expense.expense_number,
             narration=f"Expense disbursement: {expense.payee} - {expense.description}",
-            posted_by=user
+            posted_by=user,
+            is_posted=False,
         )
 
         # Dr Expense
@@ -322,6 +329,8 @@ class AccountingService:
         )
 
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
         expense.journal_entry = entry
         expense.status = 'APPROVED'
         expense.approved_by = user
@@ -346,7 +355,8 @@ class AccountingService:
             narration=f"Reversal of {original_entry.entry_number}: {reason}",
             posted_by=user,
             is_reversal=True,
-            reverses_entry=original_entry
+            reverses_entry=original_entry,
+            is_posted=False,
         )
 
         for line in original_entry.lines.all():
@@ -358,6 +368,8 @@ class AccountingService:
             )
 
         reversal.verify_balance()
+        reversal.is_posted = True
+        reversal.save(update_fields=['is_posted'])
 
         AuditLog.objects.create(
             actor=user,
@@ -428,6 +440,7 @@ class AccountingService:
             reference=reference,
             narration=narration,
             posted_by=user,
+            is_posted=False,
         )
         for line in lines_data:
             account = Account.objects.get(pk=line['account_id'])
@@ -438,6 +451,8 @@ class AccountingService:
                 credit=Decimal(str(line.get('credit', '0.00'))),
             )
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
 
         AuditLog.log_action(
             actor=user,
@@ -452,6 +467,7 @@ class AccountingService:
     @classmethod
     @transaction.atomic
     def close_period(cls, period: FinancialPeriod, user):
+        period = FinancialPeriod.objects.select_for_update().get(pk=period.pk)
         if period.is_closed:
             return period
         period.is_closed = True

@@ -61,6 +61,22 @@ class FinancialPeriod(models.Model):
         verbose_name_plural = _('Financial Periods')
         ordering = ['-start_date']
 
+    def clean(self):
+        super().clean()
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValidationError(_("Financial period end date must not precede its start date."))
+        if self.start_date and self.end_date:
+            overlaps = FinancialPeriod.objects.filter(
+                start_date__lte=self.end_date,
+                end_date__gte=self.start_date,
+            ).exclude(pk=self.pk)
+            if overlaps.exists():
+                raise ValidationError(_("Financial periods must not overlap."))
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         status = " [CLOSED]" if self.is_closed else " [OPEN]"
         return f"{self.name} ({self.start_date} to {self.end_date}){status}"
@@ -86,7 +102,7 @@ class JournalEntry(models.Model):
         null=True,
         blank=True
     )
-    is_posted = models.BooleanField(default=True)
+    is_posted = models.BooleanField(default=False)
     is_reversal = models.BooleanField(_('Is Reversal Entry'), default=False)
     reverses_entry = models.ForeignKey(
         'self',
@@ -130,13 +146,34 @@ class JournalEntry(models.Model):
                 if (orig.date != self.date or orig.period != self.period or orig.reference != self.reference):
                     raise ValidationError(_("Posted journal entries are immutable. Adjustments must use reversal entries."))
 
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        with transaction.atomic():
+            if self.period_id:
+                period = FinancialPeriod.objects.select_for_update().get(pk=self.period_id)
+                if period.is_closed:
+                    raise ValidationError(_("Cannot post to a closed financial period."))
+                if not (period.start_date <= self.date <= period.end_date):
+                    raise ValidationError(_("Journal date must fall within its financial period."))
+            if not self._state.adding:
+                original = JournalEntry.objects.select_for_update().get(pk=self.pk)
+                if original.is_posted:
+                    raise ValidationError(_("Posted journal entries are immutable. Use a reversal entry."))
+                if self.is_posted:
+                    self.verify_balance()
+            elif self.is_posted:
+                self.verify_balance()
+            return super().save(*args, **kwargs)
+
     def delete(self, *args, **kwargs):
-        raise ValidationError(_("Posted journal entries cannot be deleted. Use a reversal entry to correct transactions."))
+        raise ValidationError(_("Journal entries cannot be deleted. Use a reversal entry to correct transactions."))
 
     def verify_balance(self):
         """
-        Validates that total debits equal total credits for this journal entry.
+        Validates that a journal has at least two lines and total debits equal credits.
         """
+        if self.lines.count() < 2:
+            raise ValidationError(_("A journal entry requires at least two lines before posting."))
         total_debit = self.lines.aggregate(s=models.Sum('debit'))['s'] or Decimal('0.00')
         total_credit = self.lines.aggregate(s=models.Sum('credit'))['s'] or Decimal('0.00')
 
@@ -158,6 +195,32 @@ class JournalLine(models.Model):
         db_table = 'accounting_journal_line'
         verbose_name = _('Journal Entry Line')
         verbose_name_plural = _('Journal Entry Lines')
+
+    def clean(self):
+        super().clean()
+        debit = self.debit or Decimal('0.00')
+        credit = self.credit or Decimal('0.00')
+        if debit < 0 or credit < 0 or (debit == 0 and credit == 0) or (debit > 0 and credit > 0):
+            raise ValidationError(_("A journal line must contain one positive debit or one positive credit, never both."))
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        self.full_clean()
+        with transaction.atomic():
+            if self.journal_entry_id:
+                parent = JournalEntry.objects.select_for_update().get(pk=self.journal_entry_id)
+                if parent.is_posted:
+                    raise ValidationError(_("Lines belonging to a posted journal entry are immutable."))
+            return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.db import transaction
+        with transaction.atomic():
+            if self.journal_entry_id:
+                parent = JournalEntry.objects.select_for_update().get(pk=self.journal_entry_id)
+                if parent.is_posted:
+                    raise ValidationError(_("Lines belonging to a posted journal entry cannot be deleted."))
+            return super().delete(*args, **kwargs)
 
     def __str__(self):
         return f"{self.account.code}: Dr KES {self.debit} | Cr KES {self.credit}"

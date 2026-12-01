@@ -34,6 +34,8 @@ This review inspects selected deployment, Django configuration, payment, account
 | High | Private documents | Download access is role- and ownership-checked. | Add end-to-end tests for owner access, staff-role boundaries, driver ownership, missing files and storage isolation. |
 | High | Payments | Callback correlation and voucher locking have been hardened. | Exercise duplicate, delayed, malformed and out-of-order callbacks against PostgreSQL; verify one payment produces one receipt and one balanced journal. |
 | High | Invoice accounting | Invoice creation previously swallowed every ledger-posting exception and could return success without a corresponding journal. | Verify transaction rollback under PostgreSQL when account configuration, period creation or journal posting fails. |
+| High | General ledger | Posted journal and line changes were not consistently blocked by model save paths; the posted flag also defaulted true before lines were created. | Exercise draft-to-post lifecycle, immutability, bulk-update bypasses and concurrent posting under PostgreSQL. |
+| High | Financial periods | Period overlap and close-versus-post races were not comprehensively guarded. | Verify overlapping-period rejection and concurrent close/post behaviour under PostgreSQL. |
 | Medium | Audit trail | Audit entries reject ordinary model updates and deletes. | Review database-level access, admin actions, retention and backup controls; application-level immutability alone is not tamper-proof against database administrators. |
 | Medium | Browser security | Current CSP allowances support inline scripts/styles. | Inventory frontend dependencies and progressively remove unsafe inline allowances using nonces or hashes where feasible. |
 | Medium | Operations | Backup and recovery guidance exists. | Perform a clean-environment restore drill including database, private media and encryption-key custody. |
@@ -47,6 +49,7 @@ This review inspects selected deployment, Django configuration, payment, account
 - [x] Private-document access denial regression tests added.
 - [x] RBAC and member-queryset scope regression tests added.
 - [ ] GitHub Actions CI completed successfully for the current changes.
+- [ ] Ledger immutability and period-control regression tests passed against PostgreSQL.
 - [ ] PostgreSQL integration tests completed.
 - [ ] Production deployment smoke test completed.
 - [ ] Security and recovery verification completed.
