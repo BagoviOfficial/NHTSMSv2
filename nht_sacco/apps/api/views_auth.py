@@ -62,11 +62,14 @@ def _build_me_payload(user, request=None):
     role = UserRole.SUPER_ADMIN if user.is_superuser else user.role
     allowed_sections = ROLE_CAPABILITIES.get(role, ['member-portal'])
     has_totp = TOTPDevice.objects.filter(user=user, confirmed=True).exists()
+    mfa_verified = request is not None and request.session.get('mfa_verified_user_id') == str(user.pk)
+    mfa_required = has_totp and not mfa_verified
     member_id = str(user.member_profile.pk) if hasattr(user, 'member_profile') else None
     driver_id = str(user.driver_profile.pk) if hasattr(user, 'driver_profile') else None
 
     return {
         'authenticated': True,
+        'mfa_required': mfa_required,
         'csrf_token': csrf_token,
         'user': {
             'id': str(user.pk),
@@ -134,6 +137,11 @@ class AuthLoginAPIView(APIView):
             return Response({'error': 'Account is deactivated. Contact SACCO Admin.'}, status=status.HTTP_403_FORBIDDEN)
 
         login(request, user)
+        request.session.pop('mfa_verified_user_id', None)
+        if TOTPDevice.objects.filter(user=user, confirmed=True).exists():
+            request.session['mfa_pending_user_id'] = str(user.pk)
+        else:
+            request.session.pop('mfa_pending_user_id', None)
         return Response(_build_me_payload(user, request=request), status=status.HTTP_200_OK)
 
 
@@ -179,6 +187,66 @@ class AuthPasswordChangeAPIView(APIView):
         return Response({'success': True, 'message': 'Password changed successfully.'})
 
 
+class AuthMfaVerifyAPIView(APIView):
+    """Complete the TOTP challenge for the currently authenticated session."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user_id = str(request.user.pk)
+        pending_user_id = request.session.get('mfa_pending_user_id')
+        if pending_user_id and pending_user_id != user_id:
+            request.session.pop('mfa_pending_user_id', None)
+            request.session.pop('mfa_verified_user_id', None)
+            return Response(
+                {'error': 'MFA challenge is not valid for this account.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        token = str(request.data.get('token') or '').strip()
+        if len(token) != 6 or not token.isdigit():
+            return Response(
+                {'error': 'Enter the 6-digit code from your authenticator app.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        device = TOTPDevice.objects.filter(
+            user=request.user, confirmed=True
+        ).order_by('id').first()
+        if not device:
+            return Response(
+                {'error': 'No confirmed authenticator device is configured.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not device.verify_token(token):
+            AuditLog.log_action(
+                actor=request.user,
+                action=AuditAction.SYSTEM,
+                entity_type='SECURITY_MFA',
+                entity_id=user_id,
+                outcome=AuditOutcome.DENIED,
+                notes='Failed TOTP challenge during session authentication.',
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+            return Response(
+                {'error': 'The authenticator code is invalid or expired.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        request.session['mfa_verified_user_id'] = user_id
+        request.session.pop('mfa_pending_user_id', None)
+        AuditLog.log_action(
+            actor=request.user,
+            action=AuditAction.SYSTEM,
+            entity_type='SECURITY_MFA',
+            entity_id=user_id,
+            outcome=AuditOutcome.SUCCESS,
+            notes='TOTP challenge completed for the current authenticated session.',
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        return Response(_build_me_payload(request.user, request=request), status=status.HTTP_200_OK)
+
+
 class AuthMfaSetupAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -196,11 +264,13 @@ class AuthMfaSetupAPIView(APIView):
         buf = io.BytesIO()
         qr_img.save(buf, format='PNG')
         qr_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-        return Response({
+        response = Response({
             'enabled': False,
             'qr_data_url': f"data:image/png;base64,{qr_b64}",
             'otpauth_url': unconfirmed.config_url,
         })
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     def post(self, request):
         token = (request.data.get('token') or '').strip()
@@ -211,6 +281,8 @@ class AuthMfaSetupAPIView(APIView):
             return Response({'error': 'Invalid 6-digit authenticator code.'}, status=status.HTTP_400_BAD_REQUEST)
         device.confirmed = True
         device.save(update_fields=['confirmed'])
+        request.session['mfa_verified_user_id'] = str(request.user.pk)
+        request.session.pop('mfa_pending_user_id', None)
         AuditLog.log_action(
             actor=request.user,
             action=AuditAction.UPDATE,

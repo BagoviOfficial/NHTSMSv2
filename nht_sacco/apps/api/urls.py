@@ -48,6 +48,7 @@ urlpatterns = [
     path('auth/logout/', views_auth.AuthLogoutAPIView.as_view(), name='auth_logout'),
     path('auth/password-change/', views_auth.AuthPasswordChangeAPIView.as_view(), name='auth_password_change'),
     path('auth/mfa/setup/', views_auth.AuthMfaSetupAPIView.as_view(), name='auth_mfa_setup'),
+    path('auth/mfa/verify/', views_auth.AuthMfaVerifyAPIView.as_view(), name='auth_mfa_verify'),
     path('dashboard/', views_auth.DashboardAPIView.as_view(), name='dashboard'),
     path('superadmin/overview/', views_auth.SuperAdminOverviewAPIView.as_view(), name='superadmin_overview'),
     path('superadmin/clear-lockouts/', views_auth.SuperAdminClearLockoutsAPIView.as_view(), name='superadmin_clear_lockouts'),
