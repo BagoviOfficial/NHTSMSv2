@@ -29,7 +29,7 @@ class MFARecoveryCodeAPITests(TestCase):
         session.save()
 
     def test_recovery_code_is_consumed_once(self):
-        code = 'A1B2C3D4E5'
+        code = '0123456789ABCDEF01234567'
         MFARecoveryCode.objects.create(
             user=self.user,
             code_hash=make_password(code),
@@ -71,6 +71,7 @@ class MFARecoveryCodeAPITests(TestCase):
         )
         self.assertEqual(issued.status_code, 201)
         self.assertEqual(len(issued.data['codes']), 10)
+        self.assertTrue(all(len(item) == 24 for item in issued.data['codes']))
         self.assertEqual(MFARecoveryCode.objects.filter(user=self.user).count(), 10)
         self.assertTrue(all(len(row.code_hash) > 20 for row in MFARecoveryCode.objects.filter(user=self.user)))
         self.assertEqual(issued['Cache-Control'], 'private, no-store')
