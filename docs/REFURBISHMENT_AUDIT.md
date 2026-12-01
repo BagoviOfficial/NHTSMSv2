@@ -142,3 +142,17 @@ Do not interpret feature descriptions or historical project status claims as ind
 - External SMS, WhatsApp and email delivery is not enabled by this phase. Alerts are persisted internally first; delivery requires an explicit operational policy, recipient model and tested provider configuration.
 - This phase does not yet provide a dedicated alert dashboard/API, automatic containment, or a verified audit-chain failure monitor. It must not be described as a complete SIEM or real-time incident response platform.
 - Verification is static only until CI executes the migration and tests against PostgreSQL and the shared Redis/Celery deployment.
+
+
+## Phase XV — security alert administration console
+
+**Implementation status: proposed in PR #16; runtime verification pending.**
+
+- Added a Super Administrator-only, read-only alert API with explicit acknowledgement and resolution actions.
+- Alert listing supports status, severity and category filtering, plus search over alert metadata.
+- Resolution requires a non-empty operator note; acknowledgement and resolution are recorded as new immutable audit events.
+- Added a Material UI Security Alert Centre to the SPA, including severity/status indicators, source audit-event identifiers and response controls.
+- Added API regression tests for role denial, Super Administrator access, required resolution notes and audit-event creation.
+- The UI does not expose request bodies, authentication tokens or full raw audit payloads.
+- The alert API is restricted to the Super Administrator role. Existing audit-log permissions remain separate.
+- Static verification only until CI runs the API tests and full Django suite. No browser integration, PostgreSQL locking or production deployment has been verified.
