@@ -88,6 +88,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'axes.middleware.AxesMiddleware',
     'nht_sacco.apps.audit.middleware.AuditLogMiddleware',
+    'nht_sacco.apps.audit.middleware.PrivilegedActivityAuditMiddleware',
 ]
 
 ROOT_URLCONF = 'nht_sacco.config.urls'
