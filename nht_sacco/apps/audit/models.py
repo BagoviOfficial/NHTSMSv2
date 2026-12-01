@@ -207,8 +207,8 @@ class SecurityAlert(models.Model):
     class Meta:
         ordering = ['-last_seen']
         indexes = [
-            models.Index(fields=['status', 'severity', 'last_seen']),
-            models.Index(fields=['category', 'last_seen']),
+            models.Index(fields=['status', 'severity', 'last_seen'], name='audit_secur_status_1b6d1f_idx'),
+            models.Index(fields=['category', 'last_seen'], name='audit_secur_categor_0d57e4_idx'),
         ]
 
     def acknowledge(self, user):
