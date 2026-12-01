@@ -4,6 +4,7 @@ Celery background tasks for multi-channel notification processing and retry queu
 
 import logging
 
+from django.db import transaction
 from django.utils import timezone
 
 from .models import Notification, NotificationStatus, NotificationLog
@@ -84,16 +85,14 @@ def task_retry_failed_notifications():
         notif.status = result.get("status", NotificationStatus.FAILED)
         notif.external_id = result.get("external_id", notif.external_id)
         notif.error_message = result.get("error_message", "")
-        if result.get("success"):
+        was_successful = bool(result.get("success"))
+        if was_successful:
             notif.sent_at = timezone.now()
-            success_count += 1
 
         # Persist the provider outcome and attempt log together. If persistence
         # fails after provider acceptance, do not overwrite a potentially
         # successful outcome with a fabricated adapter failure.
         try:
-            from django.db import transaction
-
             with transaction.atomic():
                 notif.save(
                     update_fields=[
@@ -111,6 +110,8 @@ def task_retry_failed_notifications():
                     provider_response=result.get("raw_response", ""),
                 )
             retried_count += 1
+            if was_successful:
+                success_count += 1
         except Exception:
             logger.error(
                 "Could not persist notification retry outcome; notification_id=%s channel=%s",
