@@ -96,6 +96,7 @@ class Invoice(models.Model):
     statutory_total = models.DecimalField(_('Statutory Fees (KES)'), max_digits=12, decimal_places=2, default=Decimal('0.00'))
     total_amount = models.DecimalField(_('Total Billed (KES)'), max_digits=12, decimal_places=2, default=Decimal('0.00'))
     amount_paid = models.DecimalField(_('Amount Paid (KES)'), max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    credited_amount = models.DecimalField(_('Credit Notes Applied (KES)'), max_digits=12, decimal_places=2, default=Decimal('0.00'))
     status = models.CharField(
         _('Invoice Status'),
         max_length=20,
@@ -132,14 +133,14 @@ class Invoice(models.Model):
 
     @property
     def balance_due(self):
-        return max(Decimal('0.00'), self.total_amount - self.amount_paid)
+        return max(Decimal('0.00'), self.total_amount - self.amount_paid - self.credited_amount)
 
     @property
     def is_fully_paid(self):
         """
         Returns True if the invoice has been settled in full or has zero balance remaining.
         """
-        return self.status == InvoiceStatus.PAID or self.balance_due <= Decimal('0.00')
+        return self.status == InvoiceStatus.PAID or (self.total_amount > Decimal('0.00') and self.balance_due <= Decimal('0.00'))
 
     @property
     def is_overdue(self):
@@ -174,9 +175,10 @@ class Invoice(models.Model):
         self.total_amount = subtotal + statutory
 
         # Update status based on payments
-        if self.amount_paid >= self.total_amount and self.total_amount > Decimal('0.00'):
+        settled_total = self.amount_paid + self.credited_amount
+        if settled_total >= self.total_amount and self.total_amount > Decimal('0.00'):
             self.status = InvoiceStatus.PAID
-        elif self.amount_paid > Decimal('0.00'):
+        elif settled_total > Decimal('0.00'):
             self.status = InvoiceStatus.PARTIALLY_PAID
         elif self.status != InvoiceStatus.CANCELLED:
             self.status = InvoiceStatus.ISSUED
@@ -185,15 +187,26 @@ class Invoice(models.Model):
 
     @transaction.atomic
     def allocate_payment(self, payment_amount):
-        """
-        Allocates incoming payment amount to the invoice balance transactionally.
-        """
-        self.amount_paid += Decimal(str(payment_amount))
-        if self.amount_paid >= self.total_amount:
-            self.status = InvoiceStatus.PAID
-        else:
-            self.status = InvoiceStatus.PARTIALLY_PAID
-        self.save(update_fields=['amount_paid', 'status', 'updated_at'])
+        """Allocate a positive payment without permitting concurrent overpayment."""
+        amount = Decimal(str(payment_amount))
+        if not amount.is_finite() or amount <= Decimal('0.00'):
+            raise ValidationError(_('Payment allocation must be finite and strictly positive.'))
+
+        locked = Invoice.objects.select_for_update().get(pk=self.pk)
+        if locked.status == InvoiceStatus.CANCELLED:
+            raise ValidationError(_('Payments cannot be allocated to a cancelled invoice.'))
+        available = locked.total_amount - locked.amount_paid - locked.credited_amount
+        if amount > available:
+            raise ValidationError(_('Payment exceeds the outstanding invoice balance.'))
+
+        locked.amount_paid += amount
+        settled_total = locked.amount_paid + locked.credited_amount
+        locked.status = InvoiceStatus.PAID if settled_total >= locked.total_amount else InvoiceStatus.PARTIALLY_PAID
+        locked.save(update_fields=['amount_paid', 'status', 'updated_at'])
+        self.amount_paid = locked.amount_paid
+        self.credited_amount = locked.credited_amount
+        self.status = locked.status
+        self.updated_at = locked.updated_at
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.branding_version_id:

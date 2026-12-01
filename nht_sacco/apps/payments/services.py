@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from nht_sacco.apps.accounting.services import AccountingService
+from nht_sacco.apps.billing.models import InvoiceStatus
 from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
 from .daraja import DarajaClient
 from .models import ManualPaymentVoucher, Payment, PaymentMethod, PaymentStatus
@@ -22,6 +23,8 @@ class PaymentWorkflowService:
         phone = (phone_number or '').strip()
         if not phone:
             raise ValidationError("Phone number is required for M-Pesa STK Push.")
+        if invoice.status == InvoiceStatus.CANCELLED:
+            raise ValidationError("Payments cannot be initiated for a cancelled invoice.")
         if invoice.is_fully_paid:
             raise ValidationError("Invoice is already settled in full.")
 

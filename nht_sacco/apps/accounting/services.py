@@ -1,11 +1,11 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import models, transaction
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
 from .models import Account, AccountType, FinancialPeriod, JournalEntry, JournalLine, Expense
 from nht_sacco.apps.audit.models import AuditLog, AuditAction, AuditOutcome
-from nht_sacco.apps.billing.models import Invoice, InvoiceStatus
+from nht_sacco.apps.billing.models import CreditNote, Invoice, InvoiceStatus
 from nht_sacco.apps.payments.models import Payment, PaymentStatus, PaymentMethod, Receipt
 
 class AccountingService:
@@ -293,6 +293,114 @@ class AccountingService:
             'invoice': locked_invoice,
             'invoice_balance': locked_invoice.balance_due,
             'message': 'Payment successfully cleared and all accounting records committed.'
+        }
+
+    @classmethod
+    @transaction.atomic
+    def issue_credit_note(cls, invoice, amount, reason, user):
+        """Issue a credit note and its balancing ledger entry atomically."""
+        locked_invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        amount_decimal = Decimal(str(amount))
+        reason = (reason or '').strip()
+
+        if not amount_decimal.is_finite() or amount_decimal <= Decimal('0.00'):
+            raise ValidationError("Credit amount must be finite and strictly positive.")
+        if not reason:
+            raise ValidationError("A credit note reason is required.")
+        if locked_invoice.status == InvoiceStatus.CANCELLED:
+            raise ValidationError("Credit notes cannot be applied to a cancelled invoice.")
+        outstanding = (
+            locked_invoice.total_amount
+            - locked_invoice.amount_paid
+            - locked_invoice.credited_amount
+        )
+        if amount_decimal > outstanding:
+            raise ValidationError("Credit amount exceeds the outstanding invoice balance.")
+
+        if locked_invoice.total_amount <= Decimal('0.00'):
+            raise ValidationError("A credit note cannot be applied to an invoice with no value.")
+
+        credit_note = CreditNote.objects.create(
+            credit_number=CreditNote.generate_credit_number(),
+            invoice=locked_invoice,
+            amount=amount_decimal,
+            reason=reason,
+            authorized_by=user,
+        )
+
+        statutory_credit = (
+            amount_decimal * locked_invoice.statutory_total / locked_invoice.total_amount
+        ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        revenue_credit = amount_decimal - statutory_credit
+
+        ar_account = Account.objects.get(code='1100')
+        period = cls.get_or_create_current_period(timezone.localdate())
+        entry = JournalEntry.objects.create(
+            entry_number=JournalEntry.generate_entry_number(),
+            date=timezone.localdate(),
+            period=period,
+            reference=credit_note.credit_number,
+            narration=f"Credit note {credit_note.credit_number} applied to {locked_invoice.invoice_number}: {reason}",
+            posted_by=user,
+            is_posted=False,
+        )
+
+        if revenue_credit > Decimal('0.00'):
+            revenue_account = Account.objects.get(code='4020')
+            JournalLine.objects.create(
+                journal_entry=entry,
+                account=revenue_account,
+                debit=revenue_credit,
+                credit=Decimal('0.00'),
+            )
+        if statutory_credit > Decimal('0.00'):
+            statutory_account = Account.objects.get(code='2020')
+            JournalLine.objects.create(
+                journal_entry=entry,
+                account=statutory_account,
+                debit=statutory_credit,
+                credit=Decimal('0.00'),
+            )
+        JournalLine.objects.create(
+            journal_entry=entry,
+            account=ar_account,
+            debit=Decimal('0.00'),
+            credit=amount_decimal,
+        )
+
+        entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
+
+        locked_invoice.credited_amount += amount_decimal
+        settled_total = locked_invoice.amount_paid + locked_invoice.credited_amount
+        locked_invoice.status = (
+            InvoiceStatus.PAID
+            if settled_total >= locked_invoice.total_amount
+            else InvoiceStatus.PARTIALLY_PAID
+        )
+        locked_invoice.save(update_fields=['credited_amount', 'status', 'updated_at'])
+
+        AuditLog.objects.create(
+            actor=user,
+            actor_username=user.username,
+            action=AuditAction.CREATE,
+            entity_type='CreditNote',
+            entity_id=credit_note.credit_number,
+            outcome=AuditOutcome.SUCCESS,
+            change_details={
+                'invoice': locked_invoice.invoice_number,
+                'amount': str(amount_decimal),
+                'journal_entry': entry.entry_number,
+                'revenue_credit': str(revenue_credit),
+                'statutory_credit': str(statutory_credit),
+                'reason': reason,
+            },
+        )
+        return {
+            'credit_note': credit_note,
+            'invoice': locked_invoice,
+            'journal_entry': entry,
         }
 
     @classmethod

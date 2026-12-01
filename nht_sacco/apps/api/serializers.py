@@ -510,11 +510,11 @@ class InvoiceSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'invoice_number', 'member', 'member_name', 'membership_number',
             'vehicle', 'vehicle_plate', 'issue_date', 'due_date',
-            'subtotal', 'statutory_total', 'total_amount', 'amount_paid', 'balance_due',
+            'subtotal', 'statutory_total', 'total_amount', 'amount_paid', 'credited_amount', 'balance_due',
             'is_fully_paid', 'is_overdue', 'status', 'status_display', 'notes',
             'line_items', 'created_at',
         ]
-        read_only_fields = ['id', 'invoice_number', 'subtotal', 'statutory_total', 'total_amount', 'amount_paid', 'created_at']
+        read_only_fields = ['id', 'invoice_number', 'subtotal', 'statutory_total', 'total_amount', 'amount_paid', 'credited_amount', 'created_at']
 
 
 class PaymentSerializer(serializers.ModelSerializer):

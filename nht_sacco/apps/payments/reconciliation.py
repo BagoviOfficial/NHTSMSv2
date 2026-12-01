@@ -189,7 +189,8 @@ class PaymentReconciliationService:
                 payments_qs.filter(invoice=inv, status=PaymentStatus.SUCCESS)
                 .aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
             )
-            if settled_sum > inv.total_amount and inv.total_amount > Decimal('0.00'):
+            settled_total = settled_sum + inv.credited_amount
+            if settled_total > inv.total_amount and inv.total_amount > Decimal('0.00'):
                 exceptions_created.append(
                     ReconciliationException.objects.create(
                         run=run,
@@ -198,11 +199,11 @@ class PaymentReconciliationService:
                         severity='HIGH',
                         description=(
                             f"Invoice {inv.invoice_number} total is KES {inv.total_amount} "
-                            f"but confirmed payments total KES {settled_sum}."
+                            f"but confirmed payments plus applied credit notes total KES {settled_total}."
                         ),
                     )
                 )
-            elif Decimal('0.00') < settled_sum < inv.total_amount:
+            elif Decimal('0.00') < settled_total < inv.total_amount:
                 exceptions_created.append(
                     ReconciliationException.objects.create(
                         run=run,
@@ -210,7 +211,7 @@ class PaymentReconciliationService:
                         exception_type=ReconciliationException.ExceptionType.UNDERPAYMENT,
                         severity='LOW',
                         description=(
-                            f"Invoice {inv.invoice_number} has partial payments KES {settled_sum} "
+                            f"Invoice {inv.invoice_number} has payments and credit notes totalling KES {settled_total} "
                             f"against total KES {inv.total_amount} (Balance KES {inv.balance_due})."
                         ),
                     )
