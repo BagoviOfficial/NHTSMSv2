@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
                 'db_table': 'accounts_mfa_recovery_code',
                 'ordering': ['created_at'],
                 'indexes': [
-                    models.Index(fields=['user', 'used_at', 'revoked_at'], name='accounts_mfa_user_id_3e3a2c_idx'),
+                    models.Index(fields=['user', 'used_at', 'revoked_at'], name='acct_mfa_user_active_idx'),
                 ],
             },
         ),
