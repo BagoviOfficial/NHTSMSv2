@@ -167,3 +167,71 @@ class AuditLog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError(_('Audit log entries are permanent and cannot be deleted.'))
+
+
+
+class SecurityAlertSeverity(models.TextChoices):
+    MEDIUM = 'MEDIUM', _('Medium')
+    HIGH = 'HIGH', _('High')
+    CRITICAL = 'CRITICAL', _('Critical')
+
+
+class SecurityAlertStatus(models.TextChoices):
+    OPEN = 'OPEN', _('Open')
+    ACKNOWLEDGED = 'ACKNOWLEDGED', _('Acknowledged')
+    RESOLVED = 'RESOLVED', _('Resolved')
+
+
+class SecurityAlert(models.Model):
+    """Deduplicated security signal derived from immutable audit events."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    dedupe_key = models.CharField(max_length=64, unique=True)
+    category = models.CharField(max_length=64, db_index=True)
+    severity = models.CharField(max_length=16, choices=SecurityAlertSeverity.choices, default=SecurityAlertSeverity.HIGH, db_index=True)
+    status = models.CharField(max_length=20, choices=SecurityAlertStatus.choices, default=SecurityAlertStatus.OPEN, db_index=True)
+    title = models.CharField(max_length=200)
+    summary = models.TextField()
+    actor_id_snapshot = models.CharField(max_length=64, blank=True, default='')
+    source_event_ids = models.JSONField(default=list, blank=True)
+    occurrence_count = models.PositiveIntegerField(default=1)
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField()
+    acknowledged_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='acknowledged_security_alerts')
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='resolved_security_alerts')
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_note = models.CharField(max_length=500, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-last_seen']
+        indexes = [
+            models.Index(fields=['status', 'severity', 'last_seen'], name='audit_secur_status_1b6d1f_idx'),
+            models.Index(fields=['category', 'last_seen'], name='audit_secur_categor_0d57e4_idx'),
+        ]
+
+    def acknowledge(self, user):
+        if self.status == SecurityAlertStatus.RESOLVED:
+            raise ValidationError(_('A resolved alert cannot be acknowledged.'))
+        previous_status = self.status
+        self.status = SecurityAlertStatus.ACKNOWLEDGED
+        self.acknowledged_by = user
+        self.acknowledged_at = timezone.now()
+        self.save(update_fields=['status', 'acknowledged_by', 'acknowledged_at', 'updated_at'])
+        AuditLog.log_action(
+            actor=user, action=AuditAction.UPDATE, entity_type='SECURITY_ALERT',
+            entity_id=self.pk, change_details={'transition': 'ACKNOWLEDGED', 'previous_status': previous_status},
+        )
+
+    def resolve(self, user, note=''):
+        previous_status = self.status
+        self.status = SecurityAlertStatus.RESOLVED
+        self.resolved_by = user
+        self.resolved_at = timezone.now()
+        self.resolution_note = (note or '')[:500]
+        self.save(update_fields=['status', 'resolved_by', 'resolved_at', 'resolution_note', 'updated_at'])
+        AuditLog.log_action(
+            actor=user, action=AuditAction.UPDATE, entity_type='SECURITY_ALERT',
+            entity_id=self.pk, change_details={'transition': 'RESOLVED', 'previous_status': previous_status, 'resolution_note': self.resolution_note},
+        )
