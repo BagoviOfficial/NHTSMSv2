@@ -193,6 +193,8 @@ class Invoice(models.Model):
             raise ValidationError(_('Payment allocation must be finite and strictly positive.'))
 
         locked = Invoice.objects.select_for_update().get(pk=self.pk)
+        if locked.status == InvoiceStatus.CANCELLED:
+            raise ValidationError(_('Payments cannot be allocated to a cancelled invoice.'))
         available = locked.total_amount - locked.amount_paid - locked.credited_amount
         if amount > available:
             raise ValidationError(_('Payment exceeds the outstanding invoice balance.'))
