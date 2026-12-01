@@ -1,7 +1,7 @@
 import os
 import mimetypes
 from django.views import View
-from django.http import FileResponse, Http404, HttpResponseForbidden
+from django.http import FileResponse, Http404
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import get_object_or_404
 from .models import Document
@@ -14,55 +14,64 @@ DOCUMENT_STAFF_ROLES = COMPLIANCE_STAFF_ROLES | RENEWAL_STAFF_ROLES | {
     UserRole.AUDITOR,
 }
 
+
 class DocumentDownloadView(LoginRequiredMixin, View):
     """
     Secure controller for private regulatory documents.
-    Enforces strict object-level authorization (IDOR prevention) before streaming file bytes.
+    Enforces strict object-level authorisation (IDOR prevention) before streaming file bytes.
     """
+
     def get(self, request, pk, *args, **kwargs):
         doc = get_object_or_404(Document, pk=pk)
         user = request.user
 
-        # Authorization Logic (least-privilege staff roles + object-owning member/driver)
-        is_staff_authorized = user.is_superuser or user.role in DOCUMENT_STAFF_ROLES
-        is_owner_authorized = False
+        # Authorisation logic (least-privilege staff roles + object-owning member/driver).
+        is_staff_authorised = user.is_superuser or user.role in DOCUMENT_STAFF_ROLES
+        is_owner_authorised = False
 
         if hasattr(user, 'member_profile'):
             member = user.member_profile
             if doc.vehicle and doc.vehicle.current_owner == member:
-                is_owner_authorized = True
+                is_owner_authorised = True
             elif doc.member and doc.member == member:
-                is_owner_authorized = True
+                is_owner_authorised = True
 
-        if not is_owner_authorized and hasattr(user, 'driver_profile'):
+        if not is_owner_authorised and hasattr(user, 'driver_profile'):
             if doc.driver and doc.driver == user.driver_profile:
-                is_owner_authorized = True
+                is_owner_authorised = True
 
-        if not (is_staff_authorized or is_owner_authorized):
+        if not (is_staff_authorised or is_owner_authorised):
             AuditLog.objects.create(
                 actor=user,
                 action=AuditAction.SYSTEM,
                 entity_type='Document',
                 entity_id=str(doc.pk),
                 outcome=AuditOutcome.DENIED,
-                change_details={'reason': 'Unauthorized document access attempt'}
+                change_details={'reason': 'Unauthorised document access attempt'},
             )
-            return HttpResponseForbidden("Access Denied: You do not have permission to access this private document.")
+            # Return the same not-found result as an unknown identifier. This avoids
+            # turning the endpoint into a document-existence oracle for other users.
+            raise Http404
 
         if not doc.file or not os.path.exists(doc.file.path):
             raise Http404("Document file was not found in the storage vault.")
 
-        # Log authorized access
+        # Log authorised access without exposing the private storage path.
         AuditLog.objects.create(
             actor=user,
             action=AuditAction.SYSTEM,
             entity_type='Document',
             entity_id=str(doc.pk),
             outcome=AuditOutcome.SUCCESS,
-            change_details={'action': 'file_download', 'filename': os.path.basename(doc.file.name)}
+            change_details={'action': 'file_download', 'filename': os.path.basename(doc.file.name)},
         )
 
         content_type, _ = mimetypes.guess_type(doc.file.path)
-        response = FileResponse(open(doc.file.path, 'rb'), content_type=content_type or 'application/octet-stream')
+        response = FileResponse(
+            open(doc.file.path, 'rb'),
+            content_type=content_type or 'application/octet-stream',
+        )
         response['Content-Disposition'] = f'inline; filename="{os.path.basename(doc.file.name)}"'
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Cache-Control'] = 'private, no-store'
         return response
