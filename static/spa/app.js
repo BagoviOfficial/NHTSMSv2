@@ -19,8 +19,10 @@ import { MemberPortalPage, DriverPortalPage } from './pages/portals.js';
 import { SuperAdminConsolePage, SettingsCenterPage, AuditTrailPage, ReportsPage } from './pages/admin_center.js';
 import { PublicVerifyPage, ReceiptDetailPage } from './pages/public_pages.js';
 import { MfaChallengePage } from './pages/mfa.js';
+import { SecurityAlertsPage } from './pages/security_alerts.js';
 
 const ROUTE_MAP = {
+    'security-alerts': SecurityAlertsPage,
     'superadmin': SuperAdminConsolePage,
     'dashboard': DashboardPage,
     'member-portal': MemberPortalPage,
