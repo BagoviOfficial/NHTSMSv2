@@ -62,5 +62,8 @@ jobs:
           PGPASSWORD: postgrespassword
           POSTGRES_HOST: localhost
           POSTGRES_PORT: 5432
+          TEST_DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/nht_sms_db
         run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
           pytest --tb=short
