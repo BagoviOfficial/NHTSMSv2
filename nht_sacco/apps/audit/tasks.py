@@ -47,3 +47,25 @@ try:
     )(task_verify_audit_chain_integrity)
 except ImportError:
     pass
+
+
+def task_escalate_security_incident_cases():
+    """Evaluate incident SLAs and queue deduplicated in-app escalation notices."""
+    from .incident_escalation import evaluate_security_incident_escalations
+
+    try:
+        result = evaluate_security_incident_escalations()
+        logger.info('Security incident SLA evaluation completed: %s', result)
+        return result
+    except Exception:
+        logger.exception('Security incident SLA evaluation failed.')
+        raise
+
+
+try:
+    from celery import shared_task
+    task_escalate_security_incident_cases = shared_task(
+        name='nht_sacco.apps.audit.tasks.task_escalate_security_incident_cases'
+    )(task_escalate_security_incident_cases)
+except ImportError:
+    pass

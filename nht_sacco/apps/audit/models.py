@@ -376,3 +376,36 @@ class SecurityIncidentCaseUpdate(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError(_('Security incident timeline entries cannot be deleted.'))
+
+
+
+class SecurityIncidentEscalation(models.Model):
+    """Idempotent record that a case crossed a configured SLA escalation threshold."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    case = models.ForeignKey(
+        SecurityIncidentCase,
+        on_delete=models.PROTECT,
+        related_name='escalations',
+    )
+    level = models.PositiveSmallIntegerField()
+    threshold_minutes = models.PositiveIntegerField()
+    overdue_minutes = models.PositiveIntegerField()
+    triggered_at = models.DateTimeField(default=timezone.now, editable=False)
+    notification_created_at = models.DateTimeField(null=True, blank=True)
+    notification_error = models.CharField(max_length=500, blank=True, default='')
+
+    class Meta:
+        ordering = ['triggered_at', 'level']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['case', 'level'],
+                name='audit_case_escalation_level_uniq',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['notification_created_at', 'triggered_at'], name='audit_escal_notify_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.case.case_reference} escalation L{self.level}'
