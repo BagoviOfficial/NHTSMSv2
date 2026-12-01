@@ -1,12 +1,15 @@
 import base64
 import hashlib
 import io
+import secrets
 import qrcode
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.forms import PasswordResetForm
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Count, Q
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -20,7 +23,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from nht_sacco.apps.accounts.models import User, UserRole, STAFF_ROLES, LoginHistory
+from nht_sacco.apps.accounts.models import User, UserRole, STAFF_ROLES, LoginHistory, MFARecoveryCode
 from nht_sacco.apps.accounts.permissions import (
     FINANCE_CHECKER_ROLES,
     IsSystemAdmin,
@@ -283,6 +286,138 @@ class AuthMfaVerifyAPIView(APIView):
             ip_address=request.META.get('REMOTE_ADDR'),
         )
         return Response(_build_me_payload(request.user, request=request), status=status.HTTP_200_OK)
+
+
+class AuthMfaRecoveryCodesAPIView(APIView):
+    """Issue a fresh set of one-time recovery codes after password reauthentication."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        password = request.data.get('password') or ''
+        if not request.user.check_password(password):
+            return Response(
+                {'error': 'Current password is incorrect.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if TOTPDevice.objects.filter(user=request.user, confirmed=True).exists():
+            if request.session.get('mfa_verified_user_id') != str(request.user.pk):
+                return Response(
+                    {'error': 'Complete authenticator verification before managing recovery codes.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        plaintext_codes = [secrets.token_hex(12).upper() for _ in range(10)]
+        now = timezone.now()
+        with transaction.atomic():
+            MFARecoveryCode.objects.filter(
+                user=request.user, used_at__isnull=True, revoked_at__isnull=True
+            ).update(revoked_at=now)
+            MFARecoveryCode.objects.bulk_create([
+                MFARecoveryCode(user=request.user, code_hash=make_password(code))
+                for code in plaintext_codes
+            ])
+
+        AuditLog.log_action(
+            actor=request.user,
+            action=AuditAction.SYSTEM,
+            entity_type='SECURITY_MFA_RECOVERY',
+            entity_id=str(request.user.pk),
+            outcome=AuditOutcome.SUCCESS,
+            notes='Issued a replacement set of one-time MFA recovery codes; previous unused codes revoked.',
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        response = Response({
+            'codes': plaintext_codes,
+            'message': 'These codes are displayed once. Store them securely; generating another set revokes all unused codes.',
+        }, status=status.HTTP_201_CREATED)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class AuthMfaRecoveryAPIView(APIView):
+    """Use one recovery code to complete a pending MFA sign-in challenge."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        user_id = str(user.pk)
+        if request.session.get('mfa_pending_user_id') != user_id:
+            return Response(
+                {'error': 'There is no pending MFA challenge for this account.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not TOTPDevice.objects.filter(user=user, confirmed=True).exists():
+            return Response(
+                {'error': 'No confirmed authenticator challenge is available for recovery.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        purpose = 'recovery'
+        if _mfa_is_throttled(user, request, purpose):
+            response = Response(
+                {'error': 'Too many recovery attempts. Please wait five minutes before trying again.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            response['Retry-After'] = str(MFA_ATTEMPT_WINDOW_SECONDS)
+            return response
+
+        supplied_code = str(request.data.get('code') or '').strip().upper()
+        if not supplied_code or len(supplied_code) != 24:
+            _record_mfa_failure(user, request, purpose)
+            return Response(
+                {'error': 'The recovery code is invalid or has already been used.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        matched = None
+        with transaction.atomic():
+            available_codes = MFARecoveryCode.objects.select_for_update().filter(
+                user=user, used_at__isnull=True, revoked_at__isnull=True
+            )
+            for recovery_code in available_codes:
+                if check_password(supplied_code, recovery_code.code_hash):
+                    matched = recovery_code
+                    break
+
+            if matched is not None:
+                matched.used_at = timezone.now()
+                matched.save(update_fields=['used_at'])
+
+        if matched is None:
+            attempts = _record_mfa_failure(user, request, purpose)
+            AuditLog.log_action(
+                actor=user,
+                action=AuditAction.SYSTEM,
+                entity_type='SECURITY_MFA_RECOVERY',
+                entity_id=user_id,
+                outcome=AuditOutcome.DENIED,
+                notes=f'Failed MFA recovery-code attempt (attempt {attempts}).',
+                ip_address=request.META.get('REMOTE_ADDR'),
+            )
+            return Response(
+                {'error': 'The recovery code is invalid or has already been used.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        _clear_mfa_failures(user, request, purpose)
+        request.session['mfa_verified_user_id'] = user_id
+        request.session.pop('mfa_pending_user_id', None)
+        AuditLog.log_action(
+            actor=user,
+            action=AuditAction.SYSTEM,
+            entity_type='SECURITY_MFA_RECOVERY',
+            entity_id=user_id,
+            outcome=AuditOutcome.SUCCESS,
+            notes='A one-time recovery code was consumed to complete MFA authentication.',
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        return Response(
+            _build_me_payload(user, request=request),
+            status=status.HTTP_200_OK,
+        )
 
 
 class AuthMfaSetupAPIView(APIView):
