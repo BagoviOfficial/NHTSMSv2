@@ -6,6 +6,7 @@ from django.db import connection
 from django.test import TestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
+from nht_sacco.apps.audit.integrity import AuditChainIntegrityError, verify_audit_chain
 
 
 class AuditChainIntegrityTests(TestCase):
@@ -58,8 +59,8 @@ class AuditChainIntegrityTests(TestCase):
                 ['tampered-payment', str(entry.pk)],
             )
 
-        with self.assertRaisesRegex(Exception, 'Audit event hash mismatch'):
-            call_command('verify_audit_chain')
+        with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit event hash mismatch'):
+            verify_audit_chain()
 
     def test_verifier_detects_a_modified_predecessor_link(self):
         AuditLog.log_action(
@@ -79,8 +80,8 @@ class AuditChainIntegrityTests(TestCase):
                 ['', str(second.pk)],
             )
 
-        with self.assertRaisesRegex(Exception, 'Audit chain predecessor mismatch'):
-            call_command('verify_audit_chain')
+        with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit chain predecessor mismatch'):
+            verify_audit_chain()
 
     def test_timestamp_is_persisted_as_part_of_the_event_digest(self):
         entry = AuditLog.log_action(
