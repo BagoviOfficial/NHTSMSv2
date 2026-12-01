@@ -279,6 +279,7 @@ class DarajaClient:
         }
 
     @classmethod
+    @transaction.atomic
     def process_stk_callback(cls, callback_data, token=None):
         """
         Processes Daraja STK Push Callback safely within database transaction.
@@ -310,7 +311,7 @@ class DarajaClient:
         checkout_request_id = stk_callback.get('CheckoutRequestID')
 
         # 2. Correlate with initiated payment
-        payment = Payment.objects.filter(idempotency_key=checkout_request_id).first()
+        payment = Payment.objects.select_for_update().filter(idempotency_key=checkout_request_id).first()
 
         if not payment:
             logger.warning("[Daraja Callback] Unknown checkout reference: %s", checkout_request_id)
@@ -322,7 +323,11 @@ class DarajaClient:
                 payment.status = PaymentStatus.FAILED
                 payment.raw_callback = callback_data
                 payment.save(update_fields=['status', 'raw_callback'])
-            return {'ResultCode': 0, 'ResultDesc': f"Callback acknowledged: User failure ({result_desc})"}
+                return {'ResultCode': 0, 'ResultDesc': 'Payment failure callback recorded.'}
+            if payment.status in (PaymentStatus.SUCCESS, PaymentStatus.FAILED, PaymentStatus.REVERSED):
+                # A delayed failure callback must never downgrade a terminal payment state.
+                return {'ResultCode': 0, 'ResultDesc': 'Terminal payment state retained; callback acknowledged.'}
+            return {'ResultCode': 1, 'ResultDesc': 'Callback rejected for the current payment state.'}
 
         # 4. Extract CallbackMetadata items
         metadata = stk_callback.get('CallbackMetadata', {}).get('Item', [])
@@ -342,8 +347,10 @@ class DarajaClient:
 
         try:
             callback_amount = Decimal(str(raw_amount))
+            if not callback_amount.is_finite() or callback_amount <= Decimal('0.00'):
+                raise ValueError('Amount must be finite and positive')
         except Exception:
-            return {'ResultCode': 1, 'ResultDesc': f"Invalid amount format: {raw_amount}"}
+            return {'ResultCode': 1, 'ResultDesc': 'Invalid amount format'}
 
         # 5. Financial Details Validation (Amount & Phone)
         if callback_amount != payment.amount:
@@ -390,11 +397,47 @@ class DarajaClient:
             )
             return {'ResultCode': 1, 'ResultDesc': f"Phone number mismatch: expected {norm_payment_phone}, received {norm_callback_phone}"}
 
-        # 6. Idempotency Check: Already processed?
-        if payment.status == PaymentStatus.SUCCESS or Payment.objects.filter(provider_transaction_id=mpesa_code).exists():
-            return {'ResultCode': 0, 'ResultDesc': 'Already processed (Idempotent)'}
+        # 6. Idempotency and provider-reference conflict checks.
+        if payment.status == PaymentStatus.SUCCESS:
+            if payment.provider_transaction_id == mpesa_code:
+                return {'ResultCode': 0, 'ResultDesc': 'Already processed (Idempotent)'}
+            AuditLog.objects.create(
+                actor=None,
+                actor_username='MPESA_GATEWAY',
+                action=AuditAction.PAYMENT,
+                entity_type='Payment',
+                entity_id=payment.payment_reference,
+                outcome=AuditOutcome.DENIED,
+                change_details={
+                    'reason': 'Conflicting provider reference on settled payment',
+                    'stored_provider_reference': payment.provider_transaction_id,
+                    'received_provider_reference': mpesa_code,
+                },
+            )
+            return {'ResultCode': 1, 'ResultDesc': 'Conflicting provider reference for an already settled payment.'}
 
-        # 7. Validate state transition
+        if payment.provider_transaction_id and payment.provider_transaction_id != mpesa_code:
+            return {'ResultCode': 1, 'ResultDesc': 'Conflicting provider reference for this payment.'}
+
+        duplicate_reference = Payment.objects.filter(
+            provider_transaction_id=mpesa_code
+        ).exclude(pk=payment.pk).exists()
+        if duplicate_reference:
+            AuditLog.objects.create(
+                actor=None,
+                actor_username='MPESA_GATEWAY',
+                action=AuditAction.PAYMENT,
+                entity_type='Payment',
+                entity_id=payment.payment_reference,
+                outcome=AuditOutcome.DENIED,
+                change_details={
+                    'reason': 'Provider transaction reference already belongs to another payment',
+                    'received_provider_reference': mpesa_code,
+                },
+            )
+            return {'ResultCode': 1, 'ResultDesc': 'Provider transaction reference has already been used.'}
+
+        # 7. Validate state transition after acquiring the payment row lock.
         if payment.status != PaymentStatus.INITIATED:
             return {'ResultCode': 1, 'ResultDesc': f"Invalid payment state transition: current status is {payment.status}"}
 
