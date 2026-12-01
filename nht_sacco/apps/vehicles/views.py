@@ -81,7 +81,10 @@ class ComplianceCardPublicVerifyView(View):
     RATE_LIMIT_WINDOW_SECONDS = 60
 
     def get(self, request, token, *args, **kwargs):
-        ip = (request.META.get('HTTP_X_FORWARDED_FOR') or request.META.get('REMOTE_ADDR') or 'unknown').split(',')[0].strip()
+        # Nginx overwrites X-Real-IP with the connection's remote address.
+        # Do not trust the left-most X-Forwarded-For value: clients can supply
+        # that header themselves and evade per-IP verification throttling.
+        ip = (request.META.get('HTTP_X_REAL_IP') or request.META.get('REMOTE_ADDR') or 'unknown').strip()
         rate_key = f"nht:qr_verify_rl:{ip}"
         hits = cache.get(rate_key, 0)
         if hits >= self.RATE_LIMIT_MAX_REQUESTS:
