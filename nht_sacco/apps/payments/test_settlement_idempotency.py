@@ -77,11 +77,12 @@ class DarajaSettlementIdempotencyTests(TestCase):
         audit_create.assert_called_once()
 
     @patch("nht_sacco.apps.payments.daraja.ConfigurationService.get_secret", return_value="")
+    @patch("nht_sacco.apps.payments.daraja.AuditLog.objects.create")
     @patch("nht_sacco.apps.payments.daraja.Payment.objects.filter")
     @patch("nht_sacco.apps.payments.daraja.Payment.objects.select_for_update")
     @patch("nht_sacco.apps.payments.daraja.AccountingService.record_payment_settlement")
     def test_provider_reference_owned_by_another_payment_is_rejected(
-        self, settle, select_for_update, payment_filter, get_secret
+        self, settle, select_for_update, payment_filter, audit_create, get_secret
     ):
         self.payment.status = PaymentStatus.INITIATED
         self.payment.provider_transaction_id = None
@@ -112,10 +113,11 @@ class DarajaSettlementIdempotencyTests(TestCase):
         settle.assert_not_called()
 
     @patch("nht_sacco.apps.payments.daraja.ConfigurationService.get_secret", return_value="")
+    @patch("nht_sacco.apps.payments.daraja.AuditLog.objects.create")
     @patch("nht_sacco.apps.payments.daraja.Payment.objects.select_for_update")
     @patch("nht_sacco.apps.payments.daraja.AccountingService.record_payment_settlement")
     def test_amount_mismatch_never_reaches_settlement(
-        self, settle, select_for_update, get_secret
+        self, settle, select_for_update, audit_create, get_secret
     ):
         self.payment.status = PaymentStatus.INITIATED
         self.payment.provider_transaction_id = None
