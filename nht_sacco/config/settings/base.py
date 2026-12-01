@@ -294,6 +294,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'nht_sacco.apps.audit.tasks.task_evaluate_security_alerts',
         'schedule': 60.0, # Evaluate the recent audit window once per minute
     },
+    'audit-chain-integrity-verification': {
+        'task': 'nht_sacco.apps.audit.tasks.task_verify_audit_chain_integrity',
+        'schedule': 300.0, # Verify append-only audit history every five minutes
+    },
 }
 
 # ==============================================================================
