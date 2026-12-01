@@ -105,3 +105,14 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Added a migration and API regression tests for password reauthentication, one-time redemption, code count, hashing and cache headers.
 - Operational guidance: users must store recovery codes in a secure password manager or other approved secure location. Support staff must never ask users to disclose a recovery code. A lost authenticator and lost recovery set still require a separately verified administrative identity-recovery procedure.
 - Verification status: static review only; migrations, tests, PostgreSQL concurrent redemption and full browser sign-in flow have not been executed here.
+
+
+## Phase XII — Audit trail integrity and tamper detection
+
+- Audit events now carry a SHA-256 event hash and the predecessor hash. A singleton chain-head row is locked during each write so concurrent PostgreSQL writers extend one ordered chain rather than creating competing predecessors.
+- Existing audit rows are backfilled in timestamp/UUID order during migration. The chain-head record is initialised before backfill, and database constraints reject malformed hash lengths/formats.
+- The audit writer is the only supported application creation path. Model updates/deletes and queryset bulk mutation paths are rejected; PostgreSQL additionally installs a row-level trigger that rejects UPDATE and DELETE against `audit_log`.
+- Actor references now use PROTECT so deleting a user cannot rewrite historical audit rows through the former SET_NULL relationship. Deactivate accounts rather than deleting identities referenced by audit history.
+- Added `python manage.py verify_audit_chain` to recompute every event hash, validate predecessor links and compare the result with the stored chain head. Added regression tests for chain linking, head tracking and application-level mutation rejection.
+- Security boundary: this is tamper-evident and append-only for ordinary application/database roles, not cryptographically immutable against a database owner or infrastructure administrator who can disable triggers, rewrite rows and recompute the chain. Production should use a restricted application DB role, separate DB administration credentials, immutable/off-site backups and periodic externally anchored audit-chain checkpoints.
+- Verification status: static implementation review only. Run migrations, the audit test suite and the verification command against PostgreSQL before deployment; test that the runtime database role cannot alter triggers or truncate the audit table. No passing CI or runtime result is claimed.
