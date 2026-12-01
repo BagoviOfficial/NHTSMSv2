@@ -69,6 +69,17 @@ def _queue_in_app_notifications(escalation):
 
             case = event.case
             recipients = list(_recipients(case))
+            if not recipients:
+                # Do not mark delivery complete when nobody can receive the notice.
+                # The scheduled evaluator will retry after an eligible recipient exists.
+                event.notification_error = 'No active escalation recipients are currently eligible.'
+                event.save(update_fields=['notification_error'])
+                logger.warning(
+                    'No active recipients for security escalation %s; notification queue will retry.',
+                    event.pk,
+                )
+                return 0
+
             for recipient in recipients:
                 Notification.objects.create(
                     recipient_user=recipient,
