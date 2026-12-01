@@ -19,14 +19,14 @@ This review inspects selected deployment, Django configuration, payment, account
 6. **Manual voucher concurrency:** voucher review obtains a row-level lock before checking and changing the persisted record.
 7. **Private document access:** unauthorised document requests are audited and return the same not-found result as an unknown identifier, reducing document-existence disclosure. Download responses are marked private/no-store and set `X-Content-Type-Options: nosniff`.
 8. **Regression coverage:** added focused tests for readiness handling, payment callback security and private-document access denial.
-9. **RBAC regression coverage:** added tests for anonymous denial, administrator elevation, role boundaries, auditor read-only access, role-factory behaviour and member queryset scoping.
+9. **RBAC regression coverage:** added tests for anonymous denial, administrator elevation, role boundaries, auditor read-only access, role-factory behaviour and member queryset scoping.\n10. **TOTP session enforcement:** confirmed-device accounts are required to complete a session-bound challenge before protected application routes and APIs are available. The SPA now presents a dedicated authenticator challenge, and successful enrolment verification is bound to the current session.
 
 ## Findings requiring follow-up
 
 | Priority | Area | Observation | Required verification or remediation |
 |---|---|---|---|
 | Critical | Production secrets | Base settings contain development defaults; production settings include startup validation. | Confirm every production process uses the production settings module and add negative startup tests for missing, weak, placeholder and reused keys. |
-| High | MFA enforcement | TOTP enrollment and verification endpoints exist, but the inspected session middleware does not enforce a completed MFA challenge on protected requests. | Design and test a complete password-plus-MFA login flow before claiming MFA is enforced. Avoid silently forcing enrollment without an approved recovery and rollout plan. |
+| High | MFA enforcement | Confirmed TOTP devices now trigger a session-bound challenge before protected routes; users without an enrolled device are not forced into MFA. | Validate login, refresh, API denial, enrolment, logout and recovery flows end-to-end. Define an organisation-wide enrolment and account-recovery policy before making MFA mandatory for every account. |
 | High | Container deployment | Web and worker services share an image; migration execution must be coordinated during restarts. | Verify migration execution is single-writer and workers do not start against an incompatible schema. |
 | High | CI and database | PostgreSQL-backed CI is configured, but a green workflow run has not yet been evidenced here. | Confirm PostgreSQL integration tests and migration checks pass on the merged commit. |
 | High | Private documents | Download access is role- and ownership-checked. | Add end-to-end tests for owner access, staff-role boundaries, driver ownership, missing files and storage isolation. |
