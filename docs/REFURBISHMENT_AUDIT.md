@@ -211,3 +211,11 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Audit records deliberately exclude recipient names, contact details and notification message bodies.
 - Queue audit evidence confirms application queueing only; it does not establish that a recipient viewed or acknowledged a notice.
 - Verification status: regression assertions and operational documentation added; Django tests, PostgreSQL transactions and deployed notification behaviour remain unverified.
+
+
+## Phase XXII — settings syntax guard and scheduler configuration integrity
+
+- Corrected the incident-escalation policy comments in the shared base settings module to valid Python syntax. The default-branch copy inspected after Phase XXI still contained JavaScript-style `//` comments, which would prevent Python from importing the settings module.
+- Added a repository-wide `compileall` step for the Django source tree to CI so syntax errors are caught before Django checks and pytest run.
+- Retained the existing five-minute Celery Beat schedule; this phase does not alter escalation thresholds or notification policy.
+- Verification status: source and CI guard changes are prepared for review. The workflow has not been executed here; CI, Django checks, migration checks and tests remain pending.

@@ -52,7 +52,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements/development.txt
 
-      - name: Run Pytest Suite
+      - name: Compile Python source
+        run: python -m compileall -q nht_sacco
+
+      - name: Run Django checks and migration drift check
         env:
           DJANGO_SETTINGS_MODULE: nht_sacco.config.settings.testing
           SECRET_KEY: test-key-ci-environment-only
