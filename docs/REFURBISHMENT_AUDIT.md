@@ -156,3 +156,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - The UI does not expose request bodies, authentication tokens or full raw audit payloads.
 - The alert API is restricted to the Super Administrator role. Existing audit-log permissions remain separate.
 - Static verification only until CI runs the API tests and full Django suite. No browser integration, PostgreSQL locking or production deployment has been verified.
+
+
+## Phase XVI — scheduled audit-chain integrity monitoring
+
+- Extracted the audit-chain verification algorithm into a reusable, read-only service shared by the management command and the scheduled monitor.
+- Added a Celery task that verifies every event hash, predecessor link and persisted chain head; the task is scheduled every five minutes.
+- Integrity mismatches produce a CRITICAL operational log signal. Unexpected verifier/runtime failures produce a separate failure signal. The task does not append to the audit chain or create a database alert when chain integrity is in doubt.
+- Added regression tests for successful verification, a mismatched chain head, explicit integrity failures and unexpected verifier failures.
+- Added operational guidance for external log collection, alerting, evidence preservation and response. External log retention and alert delivery remain deployment responsibilities.
+- Verification status: implementation submitted for CI; no test execution, Celery Beat runtime, external log delivery or PostgreSQL deployment behaviour is claimed as verified.
