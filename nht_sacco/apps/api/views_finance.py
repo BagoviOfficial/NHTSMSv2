@@ -21,7 +21,7 @@ from nht_sacco.apps.accounts.permissions import (
 from nht_sacco.apps.accounting.models import Account, Expense, FinancialPeriod, JournalEntry
 from nht_sacco.apps.accounting.services import AccountingService
 from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
-from nht_sacco.apps.billing.models import CreditNote, Invoice, InvoiceItem, InvoiceStatus, ServiceItem
+from nht_sacco.apps.billing.models import Invoice, InvoiceItem, InvoiceStatus, ServiceItem
 from nht_sacco.apps.billing.services import BillingStatementService
 from nht_sacco.apps.integrations.branding import DocumentBrandingService
 from nht_sacco.apps.members.models import Member
