@@ -221,7 +221,7 @@ class MFARecoveryCode(models.Model):
         db_table = 'accounts_mfa_recovery_code'
         ordering = ['created_at']
         indexes = [
-            models.Index(fields=['user', 'used_at', 'revoked_at']),
+            models.Index(fields=['user', 'used_at', 'revoked_at'], name='acct_mfa_user_active_idx'),
         ]
 
     def __str__(self):
