@@ -290,6 +290,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'nht_sacco.apps.members.tasks.task_monthly_member_statements',
         'schedule': 2592000.0, # Run monthly
     },
+    'security-alert-evaluation': {
+        'task': 'nht_sacco.apps.audit.tasks.task_evaluate_security_alerts',
+        'schedule': 60.0, # Evaluate the recent audit window once per minute
+    },
 }
 
 # ==============================================================================
