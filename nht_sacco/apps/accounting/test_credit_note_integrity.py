@@ -25,9 +25,8 @@ class CreditNoteLedgerIntegrityTests(SimpleTestCase):
             save=Mock(),
         )
         self.user = SimpleNamespace(username="finance-checker", is_authenticated=True)
-        self.locked_queryset = Mock()
-        self.locked_queryset.get.return_value = self.invoice
         self.invoice_manager = Mock()
+        self.invoice_manager.get.return_value = self.invoice
         self.invoice_manager.select_for_update.return_value = self.locked_queryset
 
     @patch("nht_sacco.apps.accounting.services.AuditLog.objects.create")
