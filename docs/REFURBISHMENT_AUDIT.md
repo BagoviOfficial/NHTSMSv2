@@ -55,3 +55,13 @@ This review inspects selected deployment, Django configuration, payment, account
 - [ ] Security and recovery verification completed.
 
 Do not interpret feature descriptions or historical project status claims as independently verified evidence. Mark a control as verified only after its current implementation and test evidence have been inspected.
+
+
+## Phase VII — Payment-to-ledger reconciliation hardening
+
+- Reconciliation now checks that each successful payment has a matching journal, exactly one journal, a posted journal, balanced debit/credit totals, and totals equal to the payment amount.
+- Added structured exception types for duplicate, unposted, unbalanced and amount-mismatched journals.
+- Invoice-level paid-total checks now use the same selected payment date window as the reconciliation run rather than scanning unrelated invoices and periods.
+- Reconciliation remains read-only. A provider status-query response alone is not treated as settlement proof and does not mutate payment, invoice, receipt or ledger records; authenticated settlement must use the central settlement workflow.
+- Added focused unit tests for missing, duplicate, unposted, unbalanced, amount-mismatched and valid journal cases.
+- Verification still required: execute payment/accounting suites and migration checks against PostgreSQL; verify callback retries and concurrent settlement; inspect any legacy duplicate or inconsistent records before enabling automated remediation.
