@@ -229,3 +229,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Provider outcome persistence and its attempt log are grouped in a database transaction; persistence failure is logged without fabricating a new adapter failure or downgrading a potentially accepted provider outcome.
 - Added regression tests for raised adapter exceptions, the retry ceiling, missing adapters and successful retry outcomes.
 - Verification status: code and regression tests prepared for review; no Django test execution, PostgreSQL concurrency test or live provider delivery is claimed.
+
+
+## Phase XXIV — Initial notification dispatch failure durability
+
+- Initial dispatch now treats adapter lookup, construction and invocation as one guarded operation.
+- Missing adapters, raised exceptions and malformed adapter results transition the already-created notification to `FAILED`, retain a generic safe error, and create an attempt log with no provider payload.
+- Initial failures therefore become eligible for the existing bounded retry worker rather than remaining indefinitely `QUEUED`.
+- Provider outcomes and their attempt log are persisted together in a database transaction.
+- Logs identify the notification and channel only; exception text and recipient details are not copied into failure logs.
+- Verification boundary: this change has not yet been exercised by the repository test suite or live provider integrations. The retry worker still needs a separate concurrency-safe claim/lease design; this phase does not provide exactly-once delivery.
