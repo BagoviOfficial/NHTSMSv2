@@ -65,3 +65,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Reconciliation remains read-only. A provider status-query response alone is not treated as settlement proof and does not mutate payment, invoice, receipt or ledger records; authenticated settlement must use the central settlement workflow.
 - Added focused unit tests for missing, duplicate, unposted, unbalanced, amount-mismatched and valid journal cases.
 - Verification still required: execute payment/accounting suites and migration checks against PostgreSQL; verify callback retries and concurrent settlement; inspect any legacy duplicate or inconsistent records before enabling automated remediation.
+
+## Phase VIII — Settlement idempotency and callback replay protection
+
+- Daraja callback processing now runs inside a database transaction and obtains a row-level lock on the payment selected by the exact checkout request ID before making state-transition decisions.
+- A delayed failure callback cannot downgrade a payment already in a terminal state.
+- A repeat success callback is acknowledged as idempotent only when its provider receipt reference matches the reference already stored for that settled payment.
+- A different provider receipt reference for an already-settled payment is rejected and audited; a provider reference already assigned to another payment is also rejected and audited.
+- Settlement service rechecks the requested amount against the original payment amount and checks provider-reference consistency on repeat settlement calls. It no longer overwrites the original payment amount with callback data.
+- Added regression tests for identical callback replay, conflicting receipt references, duplicate provider references, delayed failure callbacks and amount mismatch.
+- Verification still required: run the payment/accounting suites and migration checks against PostgreSQL; execute concurrent duplicate-callback tests against PostgreSQL to demonstrate row-lock behaviour; verify transaction rollback when receipt, ledger or audit creation fails. No CI success or runtime test result is claimed by this static change review.
