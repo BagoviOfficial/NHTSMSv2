@@ -574,3 +574,104 @@ class TestMemberFleetIsolationRegression:
         payload = listing.json()
         rows = payload.get('results', payload) if isinstance(payload, dict) else payload
         assert rows == []
+
+
+@pytest.mark.django_db
+class TestDriverPortalIsolationRegression:
+    def test_driver_portal_only_exposes_the_authenticated_drivers_current_fleet(
+        self, client, sample_member, sacco_admin
+    ):
+        own_vehicle = Vehicle.objects.create(
+            registration_number='KDM 310A',
+            chassis_number='CHS-KDM310A',
+            engine_number='ENG-KDM310A',
+            make='Volvo',
+            model='FH',
+            year_of_manufacture=2024,
+            category=VehicleCategory.HEAVY_TRUCK,
+            carrying_capacity=28,
+            current_owner=sample_member,
+            created_by=sacco_admin,
+        )
+        foreign_vehicle = Vehicle.objects.create(
+            registration_number='KDM 320B',
+            chassis_number='CHS-KDM320B',
+            engine_number='ENG-KDM320B',
+            make='Scania',
+            model='R450',
+            year_of_manufacture=2024,
+            category=VehicleCategory.PRIME_MOVER,
+            carrying_capacity=30,
+            current_owner=sample_member,
+            created_by=sacco_admin,
+        )
+        own_user = User.objects.create_user(
+            username='driver_portal_own',
+            email='driver.portal.own@nhttransporters.co.ke',
+            role=UserRole.DRIVER,
+        )
+        foreign_user = User.objects.create_user(
+            username='driver_portal_foreign',
+            email='driver.portal.foreign@nhttransporters.co.ke',
+            role=UserRole.DRIVER,
+        )
+        own_driver = Driver.objects.create(
+            user=own_user,
+            full_name='Own Fleet Driver',
+            national_id='55667781',
+            phone_number='+254755667781',
+            driving_license_number='DL-PORTAL-OWN',
+            dl_expiry_date=date.today() + timedelta(days=300),
+            emergency_contact_name='Own Contact',
+            emergency_contact_phone='+254755667782',
+        )
+        foreign_driver = Driver.objects.create(
+            user=foreign_user,
+            full_name='Foreign Fleet Driver',
+            national_id='55667783',
+            phone_number='+254755667783',
+            driving_license_number='DL-PORTAL-FOREIGN',
+            dl_expiry_date=date.today() + timedelta(days=300),
+            emergency_contact_name='Foreign Contact',
+            emergency_contact_phone='+254755667784',
+        )
+        DriverAssignment.objects.create(
+            driver=own_driver,
+            vehicle=own_vehicle,
+            assigned_by=sacco_admin,
+            is_current=True,
+        )
+        DriverAssignment.objects.create(
+            driver=foreign_driver,
+            vehicle=foreign_vehicle,
+            assigned_by=sacco_admin,
+            is_current=True,
+        )
+
+        client.force_login(own_user)
+        response = client.get('/api/v1/driver/portal/')
+
+        assert response.status_code == 200
+        payload = response.json()
+        visible_vehicle_ids = {
+            row['vehicle_id'] for row in payload['assigned_vehicles']
+        }
+        visible_plates = {
+            row['registration_number'] for row in payload['assigned_vehicles']
+        }
+        assert visible_vehicle_ids == {str(own_vehicle.pk)}
+        assert visible_plates == {'KDM 310A'}
+        assert payload['driver']['id'] == str(own_driver.pk)
+
+    def test_driver_role_without_linked_driver_profile_cannot_access_portal(self, client):
+        unlinked_driver = User.objects.create_user(
+            username='driver_without_profile',
+            email='driver.without.profile@nhttransporters.co.ke',
+            role=UserRole.DRIVER,
+        )
+        client.force_login(unlinked_driver)
+
+        response = client.get('/api/v1/driver/portal/')
+
+        assert response.status_code == 404
+        assert response.json()['error'] == 'No driver profile linked to your account.'
