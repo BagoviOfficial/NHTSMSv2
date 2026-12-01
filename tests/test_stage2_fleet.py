@@ -497,3 +497,80 @@ class TestDriverRegistrationAllocationAndAdminEdit:
         unlinked.refresh_from_db()
         assert unlinked.user is not None
         assert unlinked.user.role == UserRole.DRIVER
+
+
+@pytest.mark.django_db
+class TestMemberFleetIsolationRegression:
+    def test_member_vehicle_list_and_detail_are_limited_to_own_fleet(
+        self, client, sample_member, sacco_admin
+    ):
+        other_user = User.objects.create_user(
+            username='fleet_owner_other',
+            email='owner.other@nhttransporters.co.ke',
+            password='OtherOwnerPassword123!',
+            role=UserRole.MEMBER,
+        )
+        other_member = Member.objects.create(
+            user=other_user,
+            membership_number='NHT-MBR-2026-9010',
+            first_name='Other',
+            last_name='Owner',
+            national_id='99887710',
+            phone_number='+254799887710',
+            email='owner.other@nhttransporters.co.ke',
+            category=MembershipCategory.FLEET_OWNER,
+            status=MembershipStatus.ACTIVE,
+            next_of_kin_name='Next of Kin',
+            next_of_kin_relation='Sibling',
+            next_of_kin_phone='+254799887711',
+        )
+        own_vehicle = Vehicle.objects.create(
+            registration_number='KDL 110A',
+            chassis_number='CHS-KDL110A',
+            engine_number='ENG-KDL110A',
+            make='Isuzu',
+            model='FVR',
+            year_of_manufacture=2023,
+            category=VehicleCategory.HEAVY_TRUCK,
+            carrying_capacity=20,
+            current_owner=sample_member,
+            created_by=sacco_admin,
+        )
+        foreign_vehicle = Vehicle.objects.create(
+            registration_number='KDL 220B',
+            chassis_number='CHS-KDL220B',
+            engine_number='ENG-KDL220B',
+            make='Scania',
+            model='R450',
+            year_of_manufacture=2024,
+            category=VehicleCategory.PRIME_MOVER,
+            carrying_capacity=30,
+            current_owner=other_member,
+            created_by=sacco_admin,
+        )
+
+        client.force_login(sample_member.user)
+        listing = client.get('/api/v1/vehicles/')
+        assert listing.status_code == 200
+        payload = listing.json()
+        rows = payload.get('results', payload) if isinstance(payload, dict) else payload
+        visible_ids = {str(row['id']) for row in rows}
+        assert str(own_vehicle.pk) in visible_ids
+        assert str(foreign_vehicle.pk) not in visible_ids
+
+        foreign_detail = client.get(f'/api/v1/vehicles/{foreign_vehicle.pk}/')
+        assert foreign_detail.status_code == 404
+
+    def test_unlinked_member_cannot_enumerate_fleet(self, client):
+        unlinked_user = User.objects.create_user(
+            username='unlinked_member',
+            email='unlinked@nhttransporters.co.ke',
+            password='UnlinkedOwnerPassword123!',
+            role=UserRole.MEMBER,
+        )
+        client.force_login(unlinked_user)
+        listing = client.get('/api/v1/vehicles/')
+        assert listing.status_code == 200
+        payload = listing.json()
+        rows = payload.get('results', payload) if isinstance(payload, dict) else payload
+        assert rows == []
