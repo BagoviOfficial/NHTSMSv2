@@ -3,21 +3,46 @@ Celery background tasks for multi-channel notification processing and retry queu
 """
 
 import logging
+
+from django.db import transaction
 from django.utils import timezone
+
 from .models import Notification, NotificationStatus, NotificationLog
 from .services import NotificationDispatcherService
 
 logger = logging.getLogger(__name__)
 
+MAX_NOTIFICATION_ATTEMPTS = 3
+RETRY_BATCH_SIZE = 50
+GENERIC_RETRY_ERROR = "Notification delivery failed during a retry attempt."
+
+
+def _record_retry_failure(notification, error_message=GENERIC_RETRY_ERROR):
+    """Persist a bounded failed attempt without storing exception/provider secrets."""
+    notification.delivery_attempts += 1
+    notification.status = NotificationStatus.FAILED
+    notification.error_message = error_message
+    notification.save(update_fields=["delivery_attempts", "status", "error_message"])
+    NotificationLog.objects.create(
+        notification=notification,
+        attempt_number=notification.delivery_attempts,
+        status=NotificationStatus.FAILED,
+        provider_response="",
+    )
+
 
 def task_retry_failed_notifications():
     """
-    Retries failed notifications that have attempted fewer than 3 deliveries.
+    Retry failed notifications, persisting every attempt including adapter exceptions.
+
+    The attempt ceiling applies to returned failures and raised exceptions alike.
+    Exception text and provider payloads are deliberately excluded from this
+    failure path because they may contain recipient data or credentials.
     """
     failed_notifs = Notification.objects.filter(
         status=NotificationStatus.FAILED,
-        delivery_attempts__lt=3
-    )[:50]
+        delivery_attempts__lt=MAX_NOTIFICATION_ATTEMPTS,
+    ).order_by("created_at")[:RETRY_BATCH_SIZE]
 
     retried_count = 0
     success_count = 0
@@ -25,38 +50,88 @@ def task_retry_failed_notifications():
     for notif in failed_notifs:
         adapter_class = NotificationDispatcherService.ADAPTER_MAP.get(notif.channel)
         if not adapter_class:
+            _record_retry_failure(
+                notif,
+                error_message=f"No notification adapter is configured for channel {notif.channel}.",
+            )
+            retried_count += 1
+            continue
+
+        recipient_target = (
+            notif.recipient_phone
+            or notif.recipient_email
+            or (notif.recipient_user.username if notif.recipient_user else "")
+        )
+
+        # Include adapter construction and invocation in the guarded operation.
+        # A raised exception must consume an attempt or the scheduled task can
+        # retry the same record forever without ever reaching its retry ceiling.
+        try:
+            adapter = adapter_class()
+            result = adapter.send(recipient_target, notif.title, notif.message, {})
+            if not isinstance(result, dict):
+                raise TypeError("Notification adapter returned an invalid result.")
+        except Exception:
+            logger.error(
+                "Notification retry adapter raised an exception; notification_id=%s channel=%s",
+                notif.pk,
+                notif.channel,
+            )
+            _record_retry_failure(notif)
+            retried_count += 1
             continue
 
         notif.delivery_attempts += 1
-        adapter = adapter_class()
-        recipient_target = notif.recipient_phone or notif.recipient_email or (notif.recipient_user.username if notif.recipient_user else "")
+        notif.status = result.get("status", NotificationStatus.FAILED)
+        notif.external_id = result.get("external_id", notif.external_id)
+        notif.error_message = result.get("error_message", "")
+        was_successful = bool(result.get("success"))
+        if was_successful:
+            notif.sent_at = timezone.now()
 
+        # Persist the provider outcome and attempt log together. If persistence
+        # fails after provider acceptance, do not overwrite a potentially
+        # successful outcome with a fabricated adapter failure.
         try:
-            res = adapter.send(recipient_target, notif.title, notif.message, {})
-            notif.status = res.get('status', NotificationStatus.FAILED)
-            notif.external_id = res.get('external_id', notif.external_id)
-            notif.error_message = res.get('error_message', '')
-            if res.get('success'):
-                notif.sent_at = timezone.now()
-                success_count += 1
-            notif.save(update_fields=['delivery_attempts', 'status', 'external_id', 'error_message', 'sent_at'])
-
-            NotificationLog.objects.create(
-                notification=notif,
-                attempt_number=notif.delivery_attempts,
-                status=notif.status,
-                provider_response=res.get('raw_response', '')
-            )
+            with transaction.atomic():
+                notif.save(
+                    update_fields=[
+                        "delivery_attempts",
+                        "status",
+                        "external_id",
+                        "error_message",
+                        "sent_at",
+                    ]
+                )
+                NotificationLog.objects.create(
+                    notification=notif,
+                    attempt_number=notif.delivery_attempts,
+                    status=notif.status,
+                    provider_response=result.get("raw_response", ""),
+                )
             retried_count += 1
-        except Exception as exc:
-            logger.error(f"Error retrying notification {notif.id}: {exc}")
+            if was_successful:
+                success_count += 1
+        except Exception:
+            logger.error(
+                "Could not persist notification retry outcome; notification_id=%s channel=%s",
+                notif.pk,
+                notif.channel,
+            )
 
-    logger.info(f"Notification retry task completed. Retried: {retried_count}, Succeeded: {success_count}")
-    return {'retried_count': retried_count, 'success_count': success_count}
+    logger.info(
+        "Notification retry task completed. Retried: %s, Succeeded: %s",
+        retried_count,
+        success_count,
+    )
+    return {"retried_count": retried_count, "success_count": success_count}
 
 
 try:
     from celery import shared_task
-    task_retry_failed_notifications = shared_task(name='nht_sacco.apps.notifications.tasks.task_retry_failed_notifications')(task_retry_failed_notifications)
+
+    task_retry_failed_notifications = shared_task(
+        name="nht_sacco.apps.notifications.tasks.task_retry_failed_notifications"
+    )(task_retry_failed_notifications)
 except ImportError:
     pass
