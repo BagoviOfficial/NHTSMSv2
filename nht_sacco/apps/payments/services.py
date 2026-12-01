@@ -43,6 +43,9 @@ class PaymentWorkflowService:
         """
         Executes Maker-Checker approval or rejection of a ManualPaymentVoucher.
         """
+        # Lock the persisted row so simultaneous checkers cannot both approve it.
+        voucher = ManualPaymentVoucher.objects.select_for_update().get(pk=voucher.pk)
+
         if voucher.entered_by_id == verifier.id:
             raise PermissionDenied("Maker-Checker Violation: You cannot review a payment voucher you entered.")
         if voucher.status != ManualPaymentVoucher.Status.PENDING:
