@@ -219,3 +219,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Added a repository-wide `compileall` step for the Django source tree to CI so syntax errors are caught before Django checks and pytest run.
 - Retained the existing five-minute Celery Beat schedule; this phase does not alter escalation thresholds or notification policy.
 - Verification status: source and CI guard changes are prepared for review. The workflow has not been executed here; CI, Django checks, migration checks and tests remain pending.
+
+
+## Phase XXIII — bounded notification retry failure handling
+
+- Failed notification retries now consume an attempt when adapter construction or invocation raises an exception, preventing repeated scheduled retries from bypassing the configured three-attempt ceiling.
+- Missing channel adapters are recorded as bounded failures instead of being silently skipped forever.
+- Exception text and provider response payloads are excluded from the exception-failure log path to reduce the risk of retaining recipient data or credentials in diagnostics.
+- Provider outcome persistence and its attempt log are grouped in a database transaction; persistence failure is logged without fabricating a new adapter failure or downgrading a potentially accepted provider outcome.
+- Added regression tests for raised adapter exceptions, the retry ceiling, missing adapters and successful retry outcomes.
+- Verification status: code and regression tests prepared for review; no Django test execution, PostgreSQL concurrency test or live provider delivery is claimed.
