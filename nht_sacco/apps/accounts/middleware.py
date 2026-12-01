@@ -22,7 +22,7 @@ class SessionSecurityMiddleware:
         "/api/v1/auth/mfa/verify/",
         "/api/v1/auth/mfa/recover/",
         "/api/v1/auth/logout/",
-        "/accounts/totp/verify/",
+        "/accounts/mfa/verify/",
     }
     SPA_SHELL_PATHS = {"/app/", "/admin/"}
 
