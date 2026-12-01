@@ -205,27 +205,24 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         if not (request.user.is_superuser or request.user.role in FINANCE_CHECKER_ROLES):
             return Response({'error': 'Finance Checker clearance required.'}, status=status.HTTP_403_FORBIDDEN)
         invoice = self.get_object()
-        amount = Decimal(str(request.data.get('amount', '0.00')))
-        reason = (request.data.get('reason') or '').strip()
-        if amount <= Decimal('0.00') or not reason:
-            return Response({'error': 'Positive credit amount and reason are required.'}, status=status.HTTP_400_BAD_REQUEST)
-        cn = CreditNote.objects.create(
-            credit_number=CreditNote.generate_credit_number(),
-            invoice=invoice,
-            amount=amount,
-            reason=reason,
-            authorized_by=request.user,
-        )
-        invoice.allocate_payment(amount)
-        AuditLog.log_action(
-            actor=request.user,
-            action=AuditAction.CREATE,
-            entity_type='CreditNote',
-            entity_id=cn.credit_number,
-            outcome=AuditOutcome.SUCCESS,
-            notes=f"Credit note {cn.credit_number} (KES {amount}) applied to {invoice.invoice_number}",
-        )
-        return Response({'credit_number': cn.credit_number, 'invoice': InvoiceSerializer(invoice).data})
+        try:
+            amount = Decimal(str(request.data.get('amount', '0.00')))
+            result = AccountingService.issue_credit_note(
+                invoice=invoice,
+                amount=amount,
+                reason=request.data.get('reason', ''),
+                user=request.user,
+            )
+        except (DjangoValidationError, ArithmeticError, ValueError) as exc:
+            msg = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        credit_note = result['credit_note']
+        return Response({
+            'credit_number': credit_note.credit_number,
+            'journal_entry': result['journal_entry'].entry_number,
+            'invoice': InvoiceSerializer(result['invoice']).data,
+        }, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['get'])
     def download_pdf(self, request, pk=None):
