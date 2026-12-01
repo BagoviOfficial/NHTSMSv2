@@ -1,9 +1,11 @@
 import base64
+import hashlib
 import io
 import qrcode
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.forms import PasswordResetForm
 from django.contrib.auth.password_validation import validate_password
+from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Q
 from django.middleware.csrf import get_token
@@ -94,6 +96,37 @@ def _build_me_payload(user, request=None):
         'allowed_sections': allowed_sections,
         'branding': branding,
     }
+
+
+MFA_MAX_ATTEMPTS = 5
+MFA_ATTEMPT_WINDOW_SECONDS = 300
+
+
+def _mfa_attempt_cache_key(user, request, purpose):
+    """Return a non-reversible, account-scoped key for MFA attempt tracking."""
+    # Account-scoped rather than session-scoped: creating a fresh session must
+    # not reset the guessing budget for the same authenticated account.
+    material = f"{purpose}:{user.pk}".encode("utf-8")
+    digest = hashlib.sha256(material).hexdigest()
+    return f"nht:mfa:attempts:{digest}"
+
+
+def _mfa_is_throttled(user, request, purpose):
+    return int(cache.get(_mfa_attempt_cache_key(user, request, purpose), 0)) >= MFA_MAX_ATTEMPTS
+
+
+def _record_mfa_failure(user, request, purpose):
+    key = _mfa_attempt_cache_key(user, request, purpose)
+    if not cache.add(key, 1, timeout=MFA_ATTEMPT_WINDOW_SECONDS):
+        try:
+            cache.incr(key)
+        except ValueError:
+            cache.add(key, 1, timeout=MFA_ATTEMPT_WINDOW_SECONDS)
+    return int(cache.get(key, 1))
+
+
+def _clear_mfa_failures(user, request, purpose):
+    cache.delete(_mfa_attempt_cache_key(user, request, purpose))
 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
@@ -188,13 +221,13 @@ class AuthPasswordChangeAPIView(APIView):
 
 
 class AuthMfaVerifyAPIView(APIView):
-    """Complete the TOTP challenge for the currently authenticated session."""
+    """Complete the TOTP challenge with bounded, account-scoped attempts."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         user_id = str(request.user.pk)
         pending_user_id = request.session.get('mfa_pending_user_id')
-        if pending_user_id and pending_user_id != user_id:
+        if pending_user_id != user_id:
             request.session.pop('mfa_pending_user_id', None)
             request.session.pop('mfa_verified_user_id', None)
             return Response(
@@ -202,12 +235,14 @@ class AuthMfaVerifyAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        token = str(request.data.get('token') or '').strip()
-        if len(token) != 6 or not token.isdigit():
-            return Response(
-                {'error': 'Enter the 6-digit code from your authenticator app.'},
-                status=status.HTTP_400_BAD_REQUEST,
+        purpose = 'verify'
+        if _mfa_is_throttled(request.user, request, purpose):
+            response = Response(
+                {'error': 'Too many authenticator attempts. Please wait five minutes before trying again.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
+            response['Retry-After'] = str(MFA_ATTEMPT_WINDOW_SECONDS)
+            return response
 
         device = TOTPDevice.objects.filter(
             user=request.user, confirmed=True
@@ -218,14 +253,16 @@ class AuthMfaVerifyAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not device.verify_token(token):
+        token = str(request.data.get('token') or '').strip()
+        if len(token) != 6 or not token.isdigit() or not device.verify_token(token):
+            attempts = _record_mfa_failure(request.user, request, purpose)
             AuditLog.log_action(
                 actor=request.user,
                 action=AuditAction.SYSTEM,
                 entity_type='SECURITY_MFA',
                 entity_id=user_id,
                 outcome=AuditOutcome.DENIED,
-                notes='Failed TOTP challenge during session authentication.',
+                notes=f'Failed TOTP challenge during session authentication (attempt {attempts}).',
                 ip_address=request.META.get('REMOTE_ADDR'),
             )
             return Response(
@@ -233,6 +270,7 @@ class AuthMfaVerifyAPIView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        _clear_mfa_failures(request.user, request, purpose)
         request.session['mfa_verified_user_id'] = user_id
         request.session.pop('mfa_pending_user_id', None)
         AuditLog.log_action(
@@ -273,12 +311,23 @@ class AuthMfaSetupAPIView(APIView):
         return response
 
     def post(self, request):
-        token = (request.data.get('token') or '').strip()
+        purpose = 'enrol'
+        if _mfa_is_throttled(request.user, request, purpose):
+            response = Response(
+                {'error': 'Too many authenticator attempts. Please wait five minutes before trying again.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            response['Retry-After'] = str(MFA_ATTEMPT_WINDOW_SECONDS)
+            return response
+
+        token = str(request.data.get('token') or '').strip()
         device = TOTPDevice.objects.filter(user=request.user, confirmed=False).first()
         if not device:
             return Response({'error': 'No pending TOTP device found.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not device.verify_token(token):
+        if len(token) != 6 or not token.isdigit() or not device.verify_token(token):
+            _record_mfa_failure(request.user, request, purpose)
             return Response({'error': 'Invalid 6-digit authenticator code.'}, status=status.HTTP_400_BAD_REQUEST)
+        _clear_mfa_failures(request.user, request, purpose)
         device.confirmed = True
         device.save(update_fields=['confirmed'])
         request.session['mfa_verified_user_id'] = str(request.user.pk)
