@@ -200,7 +200,15 @@ class AccountingService:
         locked_invoice = Invoice.objects.select_for_update().get(pk=locked_payment.invoice.pk)
 
         # 2. Strict Idempotency & State Validation
+        amount_decimal = Decimal(str(amount))
+        if not amount_decimal.is_finite() or amount_decimal <= Decimal('0.00'):
+            raise ValidationError("Settlement amount must be finite and strictly positive.")
+        if amount_decimal != locked_payment.amount:
+            raise ValidationError("Settlement amount does not match the amount originally requested.")
+
         if locked_payment.status == PaymentStatus.SUCCESS:
+            if provider_transaction_id and provider_transaction_id != locked_payment.provider_transaction_id:
+                raise ValidationError("Conflicting provider reference for an already settled payment.")
             receipt = Receipt.objects.filter(payment=locked_payment).first()
             journal = JournalEntry.objects.filter(reference=locked_payment.payment_reference).first()
             return {
@@ -217,10 +225,6 @@ class AccountingService:
                 f"Invalid payment state transition: Cannot settle payment with status '{locked_payment.status}'."
             )
 
-        amount_decimal = Decimal(str(amount))
-        if amount_decimal <= Decimal('0.00'):
-            raise ValidationError("Settlement amount must be strictly positive.")
-
         # Check provider reference uniqueness across the system
         if provider_transaction_id:
             duplicate = Payment.objects.filter(provider_transaction_id=provider_transaction_id).exclude(pk=locked_payment.pk).first()
@@ -231,7 +235,6 @@ class AccountingService:
         locked_payment.status = PaymentStatus.SUCCESS
         if provider_transaction_id:
             locked_payment.provider_transaction_id = provider_transaction_id
-        locked_payment.amount = amount_decimal
         locked_payment.confirmed_at = timezone.now()
         if raw_callback:
             locked_payment.raw_callback = raw_callback
