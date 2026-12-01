@@ -591,6 +591,14 @@ class UserManagementViewSet(viewsets.ModelViewSet):
             outcome=AuditOutcome.SUCCESS,
             notes=f"Changed role of {user_obj.username} from {old_role} to {new_role}",
             ip_address=request.META.get('REMOTE_ADDR'),
+            change_details={
+                'target_user_id': str(user_obj.pk),
+                'target_username': user_obj.username,
+                'previous_role': old_role,
+                'new_role': new_role,
+                'privilege_escalation': new_role in (UserRole.SUPER_ADMIN, UserRole.CHAIRMAN, UserRole.TREASURER)
+                    and old_role not in (UserRole.SUPER_ADMIN, UserRole.CHAIRMAN, UserRole.TREASURER),
+            },
         )
         return Response(UserManagementSerializer(user_obj).data)
 
@@ -605,6 +613,7 @@ class UserManagementViewSet(viewsets.ModelViewSet):
                     {'error': 'Cannot deactivate the last active Super Administrator.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+        previous_active = user_obj.is_active
         user_obj.is_active = not user_obj.is_active
         user_obj.save(update_fields=['is_active'])
         AuditLog.log_action(
@@ -615,6 +624,12 @@ class UserManagementViewSet(viewsets.ModelViewSet):
             outcome=AuditOutcome.SUCCESS,
             notes=f"{'Activated' if user_obj.is_active else 'Deactivated'} account {user_obj.username}",
             ip_address=request.META.get('REMOTE_ADDR'),
+            change_details={
+                'target_user_id': str(user_obj.pk),
+                'target_username': user_obj.username,
+                'previous_is_active': previous_active,
+                'new_is_active': user_obj.is_active,
+            },
         )
         return Response(UserManagementSerializer(user_obj).data)
 
