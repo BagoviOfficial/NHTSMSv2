@@ -3,8 +3,6 @@ import threading
 import time
 import uuid
 
-from django.http import HttpResponse
-
 from .models import AuditAction, AuditLog, AuditOutcome
 
 logger = logging.getLogger(__name__)
