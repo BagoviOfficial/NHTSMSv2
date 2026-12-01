@@ -5,7 +5,6 @@ are deliberately not sent until a separate recipient and delivery policy is
 approved and configured.
 """
 import logging
-from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
