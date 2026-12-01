@@ -298,6 +298,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'nht_sacco.apps.audit.tasks.task_verify_audit_chain_integrity',
         'schedule': 300.0, # Verify append-only audit history every five minutes
     },
+    'security-incident-sla-escalation': {
+        'task': 'nht_sacco.apps.audit.tasks.task_escalate_security_incident_cases',
+        'schedule': 300.0, # Evaluate incident SLA thresholds every five minutes
+    },
 }
 
 # ==============================================================================
@@ -338,7 +342,7 @@ SETTINGS_ENCRYPTION_KEY_FALLBACKS = env.list('SETTINGS_ENCRYPTION_KEY_FALLBACKS'
 
 
 
-// Security incident SLA escalation policy. Thresholds are minutes after the
+# Security incident SLA escalation policy. Thresholds are minutes after the
 // case's SLA due time; levels are cumulative and independently deduplicated.
 // P1: due, +15m, +60m; P2: due, +30m, +120m;
 // P3: due, +120m, +480m; P4: due, +1440m, +2880m.

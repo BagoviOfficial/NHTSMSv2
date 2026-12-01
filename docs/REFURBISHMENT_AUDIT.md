@@ -187,3 +187,11 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Active Super Administrators and the assigned active staff member receive in-app notification records. Failed notification queuing is recorded and retried by later scheduled evaluations.
 - Thresholds and the enable/disable switch are deployment-configurable. External SMS, WhatsApp and email delivery remain disabled pending an approved recipient policy and provider verification.
 - Verification status: regression tests added; Django tests, migration execution, PostgreSQL concurrency, Celery Beat runtime and notification UI delivery remain unverified until CI/deployment checks run.
+
+
+## Phase XIX — incident escalation scheduler activation and settings correction
+
+- Corrected the Phase XVIII settings declaration to use valid Python comments; the prior merged revision used invalid comment syntax in the base settings module.
+- Registered the Phase XVIII incident SLA evaluator in `CELERY_BEAT_SCHEDULE` at five-minute intervals. The task implementation existed, but the schedule entry was absent, so Beat would not invoke it automatically.
+- Added a regression test asserting that the task is registered with the intended five-minute cadence.
+- Verification status: corrective source and test changes are committed for review; syntax/import checks, Django tests, migration checks and live Celery Beat operation remain unverified until CI/deployment validation.
