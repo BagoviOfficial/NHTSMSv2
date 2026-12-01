@@ -40,7 +40,7 @@ from .serializers import UserManagementSerializer, LoginHistorySerializer
 
 
 ROLE_CAPABILITIES = {
-    UserRole.SUPER_ADMIN: ['superadmin', 'dashboard', 'members', 'vehicles', 'compliance-cards', 'drivers', 'routes', 'documents', 'compliance', 'renewals', 'billing', 'payments', 'reconciliation', 'accounting', 'maintenance', 'incidents', 'governance', 'notifications', 'reports', 'staff', 'users', 'settings', 'audit'],
+    UserRole.SUPER_ADMIN: ['superadmin', 'security-alerts', 'dashboard', 'members', 'vehicles', 'compliance-cards', 'drivers', 'routes', 'documents', 'compliance', 'renewals', 'billing', 'payments', 'reconciliation', 'accounting', 'maintenance', 'incidents', 'governance', 'notifications', 'reports', 'staff', 'users', 'settings', 'audit'],
     UserRole.CHAIRMAN: ['dashboard', 'members', 'vehicles', 'compliance-cards', 'drivers', 'routes', 'documents', 'compliance', 'renewals', 'billing', 'payments', 'reconciliation', 'accounting', 'maintenance', 'incidents', 'governance', 'notifications', 'reports', 'settings', 'audit'],
     UserRole.SECRETARY: ['dashboard', 'members', 'vehicles', 'compliance-cards', 'drivers', 'routes', 'documents', 'incidents', 'governance', 'notifications'],
     UserRole.FIELD_OFFICER: ['dashboard', 'members', 'vehicles', 'drivers', 'routes', 'maintenance', 'incidents'],

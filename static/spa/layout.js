@@ -56,6 +56,7 @@ export const NAV_SECTIONS = [
             { id: 'staff', label: 'Staff & Role Management', icon: 'manage_accounts' },
             { id: 'settings', label: 'System Config & Branding', icon: 'tune' },
             { id: 'audit', label: 'Audit Trail', icon: 'fingerprint' },
+            { id: 'security-alerts', label: 'Security Alert Centre', icon: 'shield' },
         ],
     },
 ];

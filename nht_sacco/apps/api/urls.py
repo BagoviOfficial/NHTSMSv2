@@ -41,6 +41,7 @@ router.register(r'notifications', views_ops.NotificationViewSet, basename='notif
 router.register(r'notification-templates', views_ops.NotificationTemplateViewSet, basename='notification_template')
 router.register(r'announcements', views_ops.AnnouncementViewSet, basename='announcement')
 router.register(r'audit-logs', views_ops.AuditLogViewSet, basename='audit_log')
+router.register(r'security-alerts', views_ops.SecurityAlertViewSet, basename='security_alert')
 
 urlpatterns = [
     path('auth/me/', views_auth.AuthMeAPIView.as_view(), name='auth_me'),
