@@ -603,7 +603,7 @@ class TestDarajaHardenedPaymentWorkflow:
 
         res = DarajaClient.process_stk_callback(cancelled_payload, token=daraja.callback_token)
         assert res['ResultCode'] == 0
-        assert "User failure" in res['ResultDesc']
+        assert res['ResultDesc'] == 'Payment failure callback recorded.'
 
         payment = Payment.objects.get(idempotency_key=checkout_id)
         assert payment.status == PaymentStatus.FAILED
