@@ -40,3 +40,39 @@ class AuditChainIntegrityTaskTests(SimpleTestCase):
 
         self.assertFalse(result['ok'])
         self.assertEqual(result['error'], 'Integrity verifier could not complete.')
+
+from django.test import TestCase
+
+from .integrity import verify_audit_chain
+from .models import AuditAction, AuditChainState, AuditLog
+
+
+class AuditChainVerifierTests(TestCase):
+    def setUp(self):
+        AuditChainState.objects.get_or_create(pk=1, defaults={'last_hash': ''})
+
+    def test_verifier_accepts_valid_chain(self):
+        event = AuditLog.log_action(
+            action=AuditAction.SYSTEM,
+            entity_type='INTEGRITY_TEST',
+            entity_id='valid-chain',
+        )
+
+        result = verify_audit_chain()
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['events_checked'], 1)
+        self.assertEqual(result['last_event_id'], str(event.pk))
+
+    def test_verifier_rejects_mismatched_chain_head(self):
+        AuditLog.log_action(
+            action=AuditAction.SYSTEM,
+            entity_type='INTEGRITY_TEST',
+            entity_id='head-mismatch',
+        )
+        state = AuditChainState.objects.get(pk=1)
+        state.last_hash = '0' * 64
+        state.save(update_fields=['last_hash', 'updated_at'])
+
+        with self.assertRaises(AuditChainIntegrityError):
+            verify_audit_chain()
