@@ -202,3 +202,27 @@ class LoginHistory(models.Model):
 
     def __str__(self):
         return f"{self.username_attempted} - {self.status} at {self.timestamp}"
+
+
+class MFARecoveryCode(models.Model):
+    """One-time recovery credential; only a password hash is persisted."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='mfa_recovery_codes',
+    )
+    code_hash = models.CharField(max_length=256)
+    created_at = models.DateTimeField(auto_now_add=True)
+    used_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        db_table = 'accounts_mfa_recovery_code'
+        ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['user', 'used_at', 'revoked_at']),
+        ]
+
+    def __str__(self):
+        return f'MFA recovery credential for user {self.user_id}'
