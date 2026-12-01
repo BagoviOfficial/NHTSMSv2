@@ -52,3 +52,18 @@ This is not a penetration test, a complete source-code audit, or proof of produc
 - [ ] Security and recovery verification completed.
 
 Do not interpret feature descriptions or historical project status claims as independently verified evidence. Mark a control as verified only after its current implementation and test evidence have been inspected.
+
+
+## Phase I and additional security review update — 1 December 2026
+
+The following remediation work has since been committed on the refurbishment branch:
+
+- CI can use PostgreSQL through `TEST_DATABASE_URL`; local runs retain the in-memory SQLite option.
+- CI now runs Django system checks and migration-drift detection before pytest.
+- The public readiness endpoint returns a generic database-unavailable state and logs diagnostic exceptions server-side rather than returning raw exception text.
+- Regression tests cover liveness/readiness responses and Daraja callback authentication/correlation.
+- Daraja callback authentication no longer accepts a built-in sample secret. Secret comparison uses a constant-time comparison and supplied token values are not written to logs.
+- Callback correlation now requires the exact Daraja `CheckoutRequestID`; the previous invoice-number fallback could associate a callback with the wrong pending payment.
+- Manual payment voucher review now obtains a row-level lock before checking and changing voucher state, preventing simultaneous checkers from both approving the same pending record.
+
+**Verification remains pending:** the GitHub Actions integration has not returned a visible workflow run or commit status for the latest branch head. These changes must not be considered tested or production-approved until CI, PostgreSQL integration tests and a deployment smoke test complete successfully.
