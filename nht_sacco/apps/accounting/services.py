@@ -307,6 +307,8 @@ class AccountingService:
             raise ValidationError("Credit amount must be finite and strictly positive.")
         if not reason:
             raise ValidationError("A credit note reason is required.")
+        if locked_invoice.status == InvoiceStatus.CANCELLED:
+            raise ValidationError("Credit notes cannot be applied to a cancelled invoice.")
         outstanding = (
             locked_invoice.total_amount
             - locked_invoice.amount_paid
