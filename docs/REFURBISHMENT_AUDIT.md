@@ -75,3 +75,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Settlement service rechecks the requested amount against the original payment amount and checks provider-reference consistency on repeat settlement calls. It no longer overwrites the original payment amount with callback data.
 - Added regression tests for identical callback replay, conflicting receipt references, duplicate provider references, delayed failure callbacks and amount mismatch.
 - Verification still required: run the payment/accounting suites and migration checks against PostgreSQL; execute concurrent duplicate-callback tests against PostgreSQL to demonstrate row-lock behaviour; verify transaction rollback when receipt, ledger or audit creation fails. No CI success or runtime test result is claimed by this static change review.
+
+## Phase IX — Credit-note and invoice allocation integrity
+
+- Invoice balances now distinguish cash payments from credit notes through a dedicated `credited_amount` field; the invoice API exposes this separately.
+- A data migration separates historical credit-note totals from the legacy `amount_paid` value, preserving the recorded cash-payment component and recalculating invoice status.
+- Credit-note issuance now locks the invoice, validates a finite positive amount against the remaining balance, creates the credit note and posts a balancing journal in one transaction.
+- Credit-note journals debit SACCO revenue and statutory payable in proportion to the invoice composition, then credit accounts receivable. Missing account configuration or posting failure rolls the transaction back.
+- Payment allocation now locks the invoice and rejects amounts that exceed the outstanding balance after both payments and credits, preventing concurrent over-allocation.
+- Added regression tests for credit-note journal composition, over-credit rejection, non-finite values and payment allocation against the locked balance.
+- Verification still required: run billing/accounting migrations and tests against PostgreSQL; inspect historical invoices with credit notes before/after the data migration; verify rollback when account configuration or journal posting fails. No runtime or CI success is claimed.
