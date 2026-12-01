@@ -221,6 +221,8 @@ class TOTPVerifyView(LoginRequiredMixin, View):
         if device.verify_token(token):
             django_otp.login(request, device)
             request.session['otp_verified'] = True
+            request.session['mfa_verified_user_id'] = str(user.pk)
+            request.session.pop('mfa_pending_user_id', None)
             return JsonResponse({'status': 'success', 'message': 'MFA verification successful.'})
 
         AuditLog.log_action(
