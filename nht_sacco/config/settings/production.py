@@ -9,6 +9,16 @@ from .base import *
 
 DEBUG = False
 
+# Shared cache is required so MFA throttling is consistent across web workers.
+REDIS_URL = env('REDIS_URL', default='redis://127.0.0.1:6379/1')
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': REDIS_URL,
+        'TIMEOUT': 300,
+    },
+}
+
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
 
 # In production, simulated notification mode is explicitly disabled
