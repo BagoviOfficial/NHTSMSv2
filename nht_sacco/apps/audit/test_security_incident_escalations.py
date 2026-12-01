@@ -59,6 +59,15 @@ class SecurityIncidentEscalationTests(TestCase):
             ).count(),
             4,
         )
+        notification_audits = AuditLog.objects.filter(
+            entity_type='SECURITY_INCIDENT_ESCALATION_NOTIFICATION',
+            change_details__result='QUEUED',
+        )
+        self.assertEqual(notification_audits.count(), 2)
+        self.assertEqual(
+            notification_audits.first().change_details['recipient_count'],
+            2,
+        )
 
     @override_settings(SECURITY_INCIDENT_ESCALATION_ENABLED=False)
     def test_policy_can_disable_escalation(self):
@@ -117,6 +126,11 @@ class SecurityIncidentEscalationTests(TestCase):
             ).count(),
             1,
         )
+        no_recipient_audits = AuditLog.objects.filter(
+            entity_type='SECURITY_INCIDENT_ESCALATION_NOTIFICATION',
+            change_details__result='NO_ELIGIBLE_RECIPIENTS',
+        )
+        self.assertEqual(no_recipient_audits.count(), 1)
 
 
 class SecurityIncidentEscalationScheduleTests(TestCase):
