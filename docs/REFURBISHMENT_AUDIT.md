@@ -85,3 +85,12 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Payment allocation now locks the invoice and rejects amounts that exceed the outstanding balance after both payments and credits, preventing concurrent over-allocation.
 - Added regression tests for credit-note journal composition, over-credit rejection, non-finite values and payment allocation against the locked balance.
 - Verification still required: run billing/accounting migrations and tests against PostgreSQL; inspect historical invoices with credit notes before/after the data migration; verify rollback when account configuration or journal posting fails. No runtime or CI success is claimed.
+
+## Phase X — TOTP attempt throttling
+
+- TOTP sign-in challenges and authenticator enrolment verification now enforce a five-attempt limit per account and purpose within a five-minute window.
+- Attempt counters use Django's cache; production settings use the shared Redis cache so separate web workers enforce the same account-level limit.
+- Successful verification clears the corresponding counter. Throttled requests receive HTTP 429 and a Retry-After header; failed challenge events are audited without recording submitted codes.
+- Added focused tests for the configured threshold, cross-session account-level counting, purpose separation and successful counter reset.
+- Operational requirement: production Redis must be reachable by every web worker. The cache is intentionally not a substitute for account recovery; recovery codes, recovery identity checks and mandatory MFA enrolment remain separate policy work.
+- Verification status: static implementation review only; the Django test suite, Redis integration and production behaviour have not been executed here.
