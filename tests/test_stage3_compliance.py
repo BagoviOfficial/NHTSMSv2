@@ -129,10 +129,10 @@ class TestDocumentVaultAndPermissions:
         assert res_anon.status_code == 302
         assert '/accounts/login/' in res_anon.url
 
-        # 2. Member 2 (not the owner) gets 403 Forbidden
+        # 2. Member 2 (not the owner) receives 404 to avoid confirming document existence
         client.force_login(member_two.user)
         res_m2 = client.get(url)
-        assert res_m2.status_code == 403
+        assert res_m2.status_code == 404
 
         # 3. Member 1 (the legitimate vehicle owner) gets 200 OK
         client.force_login(member_one.user)
