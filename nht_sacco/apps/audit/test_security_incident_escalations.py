@@ -90,6 +90,35 @@ class SecurityIncidentEscalationTests(TestCase):
         self.assertIn('notification store unavailable', event.notification_error)
 
 
+    @override_settings(SECURITY_INCIDENT_ESCALATION_ENABLED=True,
+                       SECURITY_INCIDENT_ESCALATION_THRESHOLDS={1: [0]})
+    def test_missing_recipients_do_not_mark_notice_complete_and_are_retried(self):
+        User.objects.filter(pk__in=[self.admin.pk, self.assignee.pk]).update(is_active=False)
+
+        first = evaluate_security_incident_escalations(now=self.now)
+        event = SecurityIncidentEscalation.objects.get(case=self.case)
+
+        self.assertEqual(first['created'], 1)
+        self.assertIsNone(event.notification_created_at)
+        self.assertIn('No active escalation recipients', event.notification_error)
+        self.assertEqual(Notification.objects.filter(channel=NotificationChannel.IN_APP).count(), 0)
+
+        User.objects.filter(pk=self.assignee.pk).update(is_active=True)
+        second = evaluate_security_incident_escalations(now=self.now + timedelta(minutes=1))
+        event.refresh_from_db()
+
+        self.assertEqual(second['created'], 0)
+        self.assertIsNotNone(event.notification_created_at)
+        self.assertEqual(event.notification_error, '')
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient_user=self.assignee,
+                channel=NotificationChannel.IN_APP,
+            ).count(),
+            1,
+        )
+
+
 class SecurityIncidentEscalationScheduleTests(TestCase):
     def test_celery_beat_registers_incident_sla_evaluator_every_five_minutes(self):
         from django.conf import settings
