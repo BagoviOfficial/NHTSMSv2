@@ -117,24 +117,43 @@ class NotificationDispatcherService:
                 delivery_attempts=1,
             )
 
-            # Invoke adapter
+            # The notification row is durable before provider interaction. Any
+            # adapter construction/send failure must transition it to FAILED and
+            # create an attempt log so the scheduled retry worker can recover it.
             adapter_class = cls.ADAPTER_MAP.get(ch)
-            if not adapter_class:
-                notif.status = NotificationStatus.FAILED
-                notif.error_message = f"No adapter registered for channel {ch}"
-                notif.save(update_fields=['status', 'error_message'])
-                continue
-
-            adapter = adapter_class()
             recipient_target = (
                 recipient_phone if ch in [NotificationChannel.SMS, NotificationChannel.WHATSAPP]
                 else recipient_email if ch == NotificationChannel.EMAIL
                 else (member.user.username if member.user else str(member.id))
             )
 
-            res = adapter.send(recipient_target, final_title, final_message, context)
+            try:
+                if not adapter_class:
+                    raise LookupError("No adapter is configured for this channel.")
+                adapter = adapter_class()
+                res = adapter.send(recipient_target, final_title, final_message, context)
+                if not isinstance(res, dict):
+                    raise TypeError("Notification adapter returned an invalid result.")
+            except Exception:
+                logger.error(
+                    "Initial notification dispatch failed; notification_id=%s channel=%s",
+                    notif.pk,
+                    ch,
+                )
+                with transaction.atomic():
+                    notif.status = NotificationStatus.FAILED
+                    notif.error_message = "Notification delivery failed during initial dispatch."
+                    notif.save(update_fields=["status", "error_message"])
+                    NotificationLog.objects.create(
+                        notification=notif,
+                        attempt_number=notif.delivery_attempts,
+                        status=NotificationStatus.FAILED,
+                        provider_response="",
+                    )
+                created_notifications.append(notif)
+                continue
 
-            # Update notification status
+            # Persist provider outcome and attempt evidence together.
             notif.status = res.get('status', NotificationStatus.FAILED)
             notif.external_id = res.get('external_id', '')
             notif.error_message = res.get('error_message', '')
@@ -142,15 +161,14 @@ class NotificationDispatcherService:
                 notif.sent_at = timezone.now()
                 if ch == NotificationChannel.IN_APP:
                     notif.delivered_at = timezone.now()
-            notif.save()
-
-            # Record log
-            NotificationLog.objects.create(
-                notification=notif,
-                attempt_number=1,
-                status=notif.status,
-                provider_response=res.get('raw_response', '')
-            )
+            with transaction.atomic():
+                notif.save()
+                NotificationLog.objects.create(
+                    notification=notif,
+                    attempt_number=notif.delivery_attempts,
+                    status=notif.status,
+                    provider_response=res.get('raw_response', '')
+                )
 
             created_notifications.append(notif)
 
