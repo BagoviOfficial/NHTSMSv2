@@ -5,13 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from nht_sacco.apps.accounting.services import AccountingService
 from nht_sacco.apps.billing.models import Invoice
 
 
-class CreditNoteLedgerIntegrityTests(SimpleTestCase):
+class CreditNoteLedgerIntegrityTests(TestCase):
     def setUp(self):
         self.invoice = SimpleNamespace(
             pk="invoice-1",
@@ -109,7 +109,7 @@ class CreditNoteLedgerIntegrityTests(SimpleTestCase):
         create_credit_note.assert_not_called()
 
 
-class InvoicePaymentAllocationTests(SimpleTestCase):
+class InvoicePaymentAllocationTests(TestCase):
     def setUp(self):
         self.invoice = Invoice()
         self.invoice.pk = "invoice-2"
