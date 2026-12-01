@@ -2,6 +2,7 @@ import os
 import time
 import base64
 import logging
+import hmac
 from datetime import datetime
 from decimal import Decimal
 import requests
@@ -50,7 +51,7 @@ class DarajaClient:
         fb_cb_url = getattr(settings, 'MPESA_CALLBACK_URL', os.getenv('MPESA_CALLBACK_URL', 'https://example.com/api/v1/payments/mpesa/callback/'))
         self.callback_url = ConfigurationService.get_str('mpesa.callback_url', default=fb_cb_url)
 
-        fb_cb_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', os.getenv('MPESA_CALLBACK_TOKEN', 'nht-mpesa-token-secret'))
+        fb_cb_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', '') or os.getenv('MPESA_CALLBACK_TOKEN', '')
         self.callback_token = ConfigurationService.get_secret('mpesa.callback_token', fallback=fb_cb_token)
 
         self.transaction_type = ConfigurationService.get_str('mpesa.transaction_type', default='CustomerPayBillOnline')
@@ -290,14 +291,15 @@ class DarajaClient:
         6. Centralized double-entry accounting posting and receipt generation.
         """
         # 1. Callback Authentication
-        expected_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', os.getenv('MPESA_CALLBACK_TOKEN', 'nht-mpesa-token-secret'))
-        if token is not None:
-            if token != expected_token:
-                logger.warning("[Daraja Security] Callback rejected: invalid token provided (%s)", token)
-                return {'ResultCode': 1, 'ResultDesc': 'Authentication failed: Invalid callback token'}
-        elif not getattr(settings, 'TESTING', False):
-            logger.warning("[Daraja Security] Callback rejected: missing authentication token in non-testing mode")
-            return {'ResultCode': 1, 'ResultDesc': 'Authentication failed: Missing callback token'}
+        fallback_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', '') or os.getenv('MPESA_CALLBACK_TOKEN', '')
+        expected_token = ConfigurationService.get_secret('mpesa.callback_token', fallback=fallback_token)
+        testing = getattr(settings, 'TESTING', False)
+        if not testing and (not expected_token or not token or not hmac.compare_digest(str(token), str(expected_token))):
+            logger.warning("[Daraja Security] Callback rejected: missing or invalid authentication token")
+            return {'ResultCode': 1, 'ResultDesc': 'Authentication failed'}
+        if testing and token is not None and (not expected_token or not hmac.compare_digest(str(token), str(expected_token))):
+            logger.warning("[Daraja Security] Test callback rejected: invalid authentication token")
+            return {'ResultCode': 1, 'ResultDesc': 'Authentication failed'}
 
         stk_callback = callback_data.get('Body', {}).get('stkCallback', {})
         if not stk_callback:
@@ -309,14 +311,6 @@ class DarajaClient:
 
         # 2. Correlate with initiated payment
         payment = Payment.objects.filter(idempotency_key=checkout_request_id).first()
-        if not payment:
-            # Check if payment was initiated under different format or account reference
-            account_ref = stk_callback.get('AccountReference')
-            if account_ref:
-                payment = Payment.objects.filter(
-                    invoice__invoice_number=account_ref,
-                    status=PaymentStatus.INITIATED
-                ).order_by('-created_at').first()
 
         if not payment:
             logger.warning("[Daraja Callback] Unknown checkout reference: %s", checkout_request_id)
