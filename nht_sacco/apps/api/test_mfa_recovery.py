@@ -57,6 +57,11 @@ class MFARecoveryCodeAPITests(TestCase):
         self.assertEqual(second.status_code, 401)
 
     def test_recovery_code_issuance_requires_current_password_and_returns_ten_once(self):
+        session = self.client.session
+        session['mfa_verified_user_id'] = str(self.user.pk)
+        session.pop('mfa_pending_user_id', None)
+        session.save()
+
         denied = self.client.post(
             '/api/v1/auth/mfa/recovery-codes/',
             {'password': 'incorrect'},
