@@ -17,7 +17,7 @@ from nht_sacco.apps.accounts.permissions import (
     IsSystemAdmin,
     role_permission_factory,
 )
-from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
+from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome, SecurityAlert, SecurityAlertStatus
 from nht_sacco.apps.governance.models import Committee, Meeting, Resolution, ResolutionStatus
 from nht_sacco.apps.governance.services import GovernanceService
 from nht_sacco.apps.incidents.models import Incident, IncidentStatus, IncidentUpdate
@@ -35,6 +35,7 @@ from nht_sacco.apps.reports.services import ExecutiveDashboardMetrics
 from .serializers import (
     AnnouncementSerializer,
     AuditLogSerializer,
+    SecurityAlertSerializer,
     CommitteeSerializer,
     CommunicationPreferenceSerializer,
     IncidentSerializer,
@@ -299,3 +300,36 @@ class ReportSummaryAPIView(APIView):
             'total_vehicles': kpis['total_vehicles'],
             'compliance_rate': kpis['compliance_rate'],
         })
+
+
+from nht_sacco.apps.audit.models import SecurityAlert, SecurityAlertStatus
+from django.db import transaction
+
+
+class SecurityAlertViewSet(viewsets.ReadOnlyModelViewSet):
+    """Super Administrator-only security alert review and response controls."""
+    queryset = SecurityAlert.objects.select_related('acknowledged_by', 'resolved_by').all()
+    serializer_class = SecurityAlertSerializer
+    permission_classes = [IsSystemAdmin]
+    filterset_fields = ['status', 'severity', 'category']
+    search_fields = ['title', 'summary', 'actor_id_snapshot']
+
+    @action(detail=True, methods=['post'])
+    def acknowledge(self, request, pk=None):
+        with transaction.atomic():
+            alert = SecurityAlert.objects.select_for_update().get(pk=pk)
+            if alert.status == SecurityAlertStatus.RESOLVED:
+                return Response({'error': 'Resolved alerts cannot be acknowledged.'}, status=status.HTTP_409_CONFLICT)
+            alert.acknowledge(request.user)
+        return Response(self.get_serializer(alert).data)
+
+    @action(detail=True, methods=['post'])
+    def resolve(self, request, pk=None):
+        note = (request.data.get('note') or '').strip()
+        if not note:
+            return Response({'error': 'A resolution note is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            alert = SecurityAlert.objects.select_for_update().get(pk=pk)
+            alert.resolve(request.user, note)
+        return Response(self.get_serializer(alert).data)
+
