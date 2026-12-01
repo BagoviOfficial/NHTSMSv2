@@ -308,7 +308,7 @@ class AuthMfaRecoveryCodesAPIView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
-        plaintext_codes = [secrets.token_hex(5).upper() for _ in range(10)]
+        plaintext_codes = [secrets.token_hex(12).upper() for _ in range(10)]
         now = timezone.now()
         with transaction.atomic():
             MFARecoveryCode.objects.filter(
@@ -349,6 +349,11 @@ class AuthMfaRecoveryAPIView(APIView):
                 {'error': 'There is no pending MFA challenge for this account.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if not TOTPDevice.objects.filter(user=user, confirmed=True).exists():
+            return Response(
+                {'error': 'No confirmed authenticator challenge is available for recovery.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         purpose = 'recovery'
         if _mfa_is_throttled(user, request, purpose):
@@ -360,7 +365,7 @@ class AuthMfaRecoveryAPIView(APIView):
             return response
 
         supplied_code = str(request.data.get('code') or '').strip().upper()
-        if not supplied_code or len(supplied_code) != 10:
+        if not supplied_code or len(supplied_code) != 24:
             _record_mfa_failure(user, request, purpose)
             return Response(
                 {'error': 'The recovery code is invalid or has already been used.'},
