@@ -1,8 +1,13 @@
+import hashlib
+import json
 import uuid
-from django.db import models
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+
 
 class AuditAction(models.TextChoices):
     LOGIN = 'LOGIN', _('User Login')
@@ -18,10 +23,37 @@ class AuditAction(models.TextChoices):
     EXPORT = 'EXPORT', _('Data Export')
     SYSTEM = 'SYSTEM', _('System / Background Operation')
 
+
 class AuditOutcome(models.TextChoices):
     SUCCESS = 'SUCCESS', _('Success')
     FAILED = 'FAILED', _('Failed')
     DENIED = 'DENIED', _('Access Denied')
+
+
+class AuditChainState(models.Model):
+    """Serialises audit writes so each event extends one ordered hash chain."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    last_hash = models.CharField(max_length=64, blank=True, default='')
+    last_event_id = models.UUIDField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'audit_chain_state'
+
+
+class AuditLogQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError(_('Audit log entries cannot be bulk-updated.'))
+
+    def delete(self):
+        raise ValidationError(_('Audit log entries cannot be bulk-deleted.'))
+
+    def bulk_create(self, *args, **kwargs):
+        raise ValidationError(_('Audit log entries must be created through the chained audit writer.'))
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValidationError(_('Audit log entries cannot be bulk-updated.'))
+
 
 class AuditLog(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -41,20 +73,51 @@ class AuditLog(models.Model):
     change_details = models.JSONField(default=dict, blank=True)
     outcome = models.CharField(max_length=20, choices=AuditOutcome.choices, default=AuditOutcome.SUCCESS)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    previous_hash = models.CharField(max_length=64, blank=True, default='')
+    event_hash = models.CharField(max_length=64, blank=True, default='')
+
+    objects = AuditLogQuerySet.as_manager()
 
     class Meta:
         db_table = 'audit_log'
         verbose_name = _('Audit Log Entry')
         verbose_name_plural = _('Audit Log Entries')
-        ordering = ['-timestamp']
+        ordering = ['-timestamp', '-id']
         indexes = [
             models.Index(fields=['entity_type', 'entity_id']),
             models.Index(fields=['action', 'timestamp']),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(event_hash__regex=r'^[0-9a-f]{64}$'),
+                name='audit_event_hash_sha256'
+            ),
+            models.CheckConstraint(
+                condition=models.Q(previous_hash='') | models.Q(previous_hash__regex=r'^[0-9a-f]{64}$'),
+                name='audit_previous_hash_sha256'
+            ),
+        ]
+
+    @staticmethod
+    def _hash_payload(instance):
+        return {
+            'id': str(instance.pk),
+            'actor_id': str(instance.actor_id) if instance.actor_id else None,
+            'actor_username': instance.actor_username,
+            'action': instance.action,
+            'entity_type': instance.entity_type,
+            'entity_id': instance.entity_id,
+            'ip_address': instance.ip_address,
+            'user_agent': instance.user_agent,
+            'change_details': instance.change_details or {},
+            'outcome': instance.outcome,
+            'timestamp': instance.timestamp.isoformat(),
+            'previous_hash': instance.previous_hash,
+        }
 
     @classmethod
-    def log_action(cls, actor=None, action=AuditAction.SYSTEM, entity_type='SYSTEM', entity_id='', outcome=AuditOutcome.SUCCESS, notes='', ip_address=None, change_details=None):
-        details = change_details or {}
+    def log_action(cls, actor=None, action=AuditAction.SYSTEM, entity_type='SYSTEM', entity_id='', outcome=AuditOutcome.SUCCESS, notes='', ip_address=None, change_details=None, user_agent=''):
+        details = dict(change_details or {})
         if notes:
             details['notes'] = notes
         return cls.objects.create(
@@ -64,6 +127,7 @@ class AuditLog(models.Model):
             entity_type=entity_type,
             entity_id=str(entity_id) if entity_id else '',
             ip_address=ip_address,
+            user_agent=user_agent or '',
             outcome=outcome,
             change_details=details
         )
@@ -81,7 +145,25 @@ class AuditLog(models.Model):
             raise ValidationError(_('Audit log entries are immutable and cannot be updated.'))
         if self.actor and not self.actor_username:
             self.actor_username = self.actor.username
-        super().save(*args, **kwargs)
+        if not self.timestamp:
+            self.timestamp = timezone.now()
+
+        with transaction.atomic():
+            # The singleton row is created by the migration. Locking it serialises
+            # writers and avoids two concurrent events sharing the same predecessor.
+            state = AuditChainState.objects.select_for_update().get(pk=1)
+            self.previous_hash = state.last_hash
+            canonical = json.dumps(
+                self._hash_payload(self),
+                sort_keys=True,
+                separators=(',', ':'),
+                ensure_ascii=False,
+            )
+            self.event_hash = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+            super().save(*args, **kwargs)
+            state.last_hash = self.event_hash
+            state.last_event_id = self.pk
+            state.save(update_fields=['last_hash', 'last_event_id', 'updated_at'])
 
     def delete(self, *args, **kwargs):
         raise ValidationError(_('Audit log entries are permanent and cannot be deleted.'))
