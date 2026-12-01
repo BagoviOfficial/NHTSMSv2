@@ -104,8 +104,9 @@ MFA_ATTEMPT_WINDOW_SECONDS = 300
 
 def _mfa_attempt_cache_key(user, request, purpose):
     """Return a non-reversible, session-scoped key for MFA attempt tracking."""
-    session_key = request.session.session_key or str(user.pk)
-    material = f"{purpose}:{user.pk}:{session_key}".encode("utf-8")
+    # Account-scoped rather than session-scoped: creating a fresh session must
+    # not reset the guessing budget for the same authenticated account.
+    material = f"{purpose}:{user.pk}".encode("utf-8")
     digest = hashlib.sha256(material).hexdigest()
     return f"nht:mfa:attempts:{digest}"
 
