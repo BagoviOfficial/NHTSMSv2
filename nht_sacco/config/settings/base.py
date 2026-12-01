@@ -298,6 +298,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'nht_sacco.apps.audit.tasks.task_verify_audit_chain_integrity',
         'schedule': 300.0, # Verify append-only audit history every five minutes
     },
+    'security-incident-sla-escalation': {
+        'task': 'nht_sacco.apps.audit.tasks.task_escalate_security_incident_cases',
+        'schedule': 300.0, # Evaluate incident SLA thresholds every five minutes
+    },
 }
 
 # ==============================================================================
