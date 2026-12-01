@@ -39,12 +39,12 @@ class MfaAttemptThrottleTests(SimpleTestCase):
         _record_mfa_failure(self.user, self.request, 'verify')
         self.assertTrue(_mfa_is_throttled(self.user, self.request, 'verify'))
 
-    def test_attempts_are_isolated_by_session_and_purpose(self):
+    def test_attempts_are_shared_across_sessions_but_separate_by_purpose(self):
         _record_mfa_failure(self.user, self.request, 'verify')
         other_session = SimpleNamespace(
             session=SimpleNamespace(session_key='different-session')
         )
-        self.assertFalse(_mfa_is_throttled(self.user, other_session, 'verify'))
+        self.assertEqual(\n            cache.get(_mfa_attempt_cache_key(self.user, other_session, 'verify')), 1\n        )
         self.assertFalse(_mfa_is_throttled(self.user, self.request, 'enrol'))
 
     def test_success_reset_clears_only_matching_scope(self):
