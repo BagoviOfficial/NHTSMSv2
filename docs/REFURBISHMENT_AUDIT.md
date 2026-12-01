@@ -177,3 +177,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Case status transitions are explicitly constrained; each status change and timeline update is recorded through the existing chained audit writer.
 - Added API and model regression coverage for role restrictions, alert linkage, valid/invalid transitions and timeline immutability.
 - Verification status: source and migration committed to the feature branch; Django tests, migration execution, PostgreSQL locking and frontend integration remain unverified pending CI/deployment validation.
+
+
+## Phase XVIII — security incident SLA escalation
+
+- Added a scheduled five-minute SLA evaluator for OPEN, TRIAGE, INVESTIGATING and CONTAINED cases with an elapsed SLA due time.
+- Added priority-specific escalation thresholds with three levels per priority and a unique (case, level) database constraint to prevent duplicate events across repeated or concurrent task execution.
+- Escalation events are recorded and chained through the existing audit writer. The event remains durable if in-app notification queuing fails.
+- Active Super Administrators and the assigned active staff member receive in-app notification records. Failed notification queuing is recorded and retried by later scheduled evaluations.
+- Thresholds and the enable/disable switch are deployment-configurable. External SMS, WhatsApp and email delivery remain disabled pending an approved recipient policy and provider verification.
+- Verification status: regression tests added; Django tests, migration execution, PostgreSQL concurrency, Celery Beat runtime and notification UI delivery remain unverified until CI/deployment checks run.
