@@ -128,3 +128,17 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Audit persistence failures are reported to application logging and do not replace a completed business response with an unrelated HTTP 500. This preserves service availability but means audit-pipeline health must be monitored operationally.
 - Added middleware regression tests for privileged writes, sensitive reads, denied access, public-read exclusion and audit-store failure handling.
 - Verification status: static review only. Run the audit and API test suites, validate middleware ordering under the deployed settings, and confirm logs are retained/alerted on. No passing CI or production runtime result is claimed.
+
+
+## Phase XIV — automated security alerting and response workflow
+
+**Implementation status: proposed in PR #15; runtime verification pending.**
+
+- Added a deduplicated `SecurityAlert` record with severity, category, source audit-event references, occurrence count, first/last-seen timestamps and OPEN / ACKNOWLEDGED / RESOLVED lifecycle.
+- Added a ten-minute rolling evaluator for repeated denied/failed audit outcomes (five-event threshold) and immediate critical alerts for audit events explicitly marked as privilege elevation.
+- Added a Celery task scheduled once per minute and a manual `manage.py evaluate_security_alerts` command.
+- Acknowledgement and resolution transitions create new chained audit events; source audit records remain immutable.
+- Alert summaries deliberately avoid request bodies, credentials, MFA codes and raw query strings. Reviewers can follow source event IDs into the audit log for authorised investigation.
+- External SMS, WhatsApp and email delivery is not enabled by this phase. Alerts are persisted internally first; delivery requires an explicit operational policy, recipient model and tested provider configuration.
+- This phase does not yet provide a dedicated alert dashboard/API, automatic containment, or a verified audit-chain failure monitor. It must not be described as a complete SIEM or real-time incident response platform.
+- Verification is static only until CI executes the migration and tests against PostgreSQL and the shared Redis/Celery deployment.
