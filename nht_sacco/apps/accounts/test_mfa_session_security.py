@@ -1,5 +1,6 @@
 """Regression tests for confirmed-TOTP session enforcement."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -41,7 +42,7 @@ class MfaSessionEnforcementTests(SimpleTestCase):
             response = self.middleware(self.request)
 
         self.assertEqual(response.status_code, 403)
-        self.assertTrue(response.json()["mfa_required"])
+        self.assertTrue(json.loads(response.content)["mfa_required"])
         self.assertEqual(self.session["mfa_pending_user_id"], "user-123")
         self.get_response.assert_not_called()
 
