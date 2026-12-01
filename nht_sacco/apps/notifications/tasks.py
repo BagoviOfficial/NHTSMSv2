@@ -22,21 +22,28 @@ RETRY_CLAIM_LEASE = timedelta(minutes=15)
 GENERIC_RETRY_ERROR = "Notification delivery failed during a retry attempt."
 
 
-def _record_retry_failure(notification, error_message=GENERIC_RETRY_ERROR):
-    """Persist a bounded failed attempt without storing exception/provider secrets."""
-    notification.delivery_attempts += 1
-    notification.status = NotificationStatus.FAILED
-    notification.error_message = error_message
-    notification.retry_claim_token = None
-    notification.retry_claimed_at = None
-    notification.save(update_fields=["delivery_attempts", "status", "error_message", "retry_claim_token", "retry_claimed_at"])
-    NotificationLog.objects.create(
-        notification=notification,
-        attempt_number=notification.delivery_attempts,
-        status=NotificationStatus.FAILED,
-        provider_response="",
-    )
-
+def _record_retry_failure(notification, claim_token, error_message=GENERIC_RETRY_ERROR):
+    """Persist a failed attempt only while this worker still owns the claim."""
+    with transaction.atomic():
+        locked = Notification.objects.select_for_update().get(pk=notification.pk)
+        if locked.retry_claim_token != claim_token:
+            return False
+        locked.delivery_attempts += 1
+        locked.status = NotificationStatus.FAILED
+        locked.error_message = error_message
+        locked.retry_claim_token = None
+        locked.retry_claimed_at = None
+        locked.save(update_fields=[
+            "delivery_attempts", "status", "error_message",
+            "retry_claim_token", "retry_claimed_at",
+        ])
+        NotificationLog.objects.create(
+            notification=locked,
+            attempt_number=locked.delivery_attempts,
+            status=NotificationStatus.FAILED,
+            provider_response="",
+        )
+    return True
 
 def task_retry_failed_notifications():
     """
@@ -73,13 +80,17 @@ def task_retry_failed_notifications():
     success_count = 0
 
     for notif in failed_notifs:
+        # A worker may have lost an expired lease while waiting in its batch.
+        if not Notification.objects.filter(pk=notif.pk, retry_claim_token=claim_token).exists():
+            continue
         adapter_class = NotificationDispatcherService.ADAPTER_MAP.get(notif.channel)
         if not adapter_class:
-            _record_retry_failure(
+            if _record_retry_failure(
                 notif,
+                claim_token,
                 error_message=f"No notification adapter is configured for channel {notif.channel}.",
-            )
-            retried_count += 1
+            ):
+                retried_count += 1
             continue
 
         recipient_target = (
@@ -102,40 +113,39 @@ def task_retry_failed_notifications():
                 notif.pk,
                 notif.channel,
             )
-            _record_retry_failure(notif)
-            retried_count += 1
+            if _record_retry_failure(notif, claim_token):
+                retried_count += 1
             continue
 
-        notif.delivery_attempts += 1
-        notif.retry_claim_token = None
-        notif.retry_claimed_at = None
-        notif.status = result.get("status", NotificationStatus.FAILED)
-        notif.external_id = result.get("external_id", notif.external_id)
-        notif.error_message = result.get("error_message", "")
-        was_successful = bool(result.get("success"))
-        if was_successful:
-            notif.sent_at = timezone.now()
-
-        # Persist the provider outcome and attempt log together. If persistence
-        # fails after provider acceptance, do not overwrite a potentially
-        # successful outcome with a fabricated adapter failure.
+        # Re-lock and verify ownership before persisting the provider result.
+        # A worker whose lease was reclaimed must not overwrite the new owner.
         try:
             with transaction.atomic():
-                notif.save(
-                    update_fields=[
-                        "delivery_attempts",
-                        "status",
-                        "external_id",
-                        "error_message",
-                        "sent_at",
-                        "retry_claim_token",
-                        "retry_claimed_at",
-                    ]
-                )
+                locked = Notification.objects.select_for_update().get(pk=notif.pk)
+                if locked.retry_claim_token != claim_token:
+                    continue
+                locked.delivery_attempts += 1
+                locked.retry_claim_token = None
+                locked.retry_claimed_at = None
+                locked.status = result.get("status", NotificationStatus.FAILED)
+                locked.external_id = result.get("external_id", locked.external_id)
+                locked.error_message = result.get("error_message", "")
+                was_successful = bool(result.get("success"))
+                if was_successful:
+                    locked.sent_at = timezone.now()
+                locked.save(update_fields=[
+                    "delivery_attempts",
+                    "status",
+                    "external_id",
+                    "error_message",
+                    "sent_at",
+                    "retry_claim_token",
+                    "retry_claimed_at",
+                ])
                 NotificationLog.objects.create(
-                    notification=notif,
-                    attempt_number=notif.delivery_attempts,
-                    status=notif.status,
+                    notification=locked,
+                    attempt_number=locked.delivery_attempts,
+                    status=locked.status,
                     provider_response=result.get("raw_response", ""),
                 )
             retried_count += 1
