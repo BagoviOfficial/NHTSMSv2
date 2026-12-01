@@ -33,7 +33,10 @@ class MfaAttemptThrottleTests(SimpleTestCase):
 
     def test_throttle_activates_at_configured_attempt_limit(self):
         for attempt in range(MFA_MAX_ATTEMPTS - 1):
-            self.assertEqual(_record_mfa_failure(self.user, self.request, 'verify'), attempt + 1)
+            self.assertEqual(
+                _record_mfa_failure(self.user, self.request, 'verify'),
+                attempt + 1,
+            )
             self.assertFalse(_mfa_is_throttled(self.user, self.request, 'verify'))
 
         _record_mfa_failure(self.user, self.request, 'verify')
@@ -44,7 +47,10 @@ class MfaAttemptThrottleTests(SimpleTestCase):
         other_session = SimpleNamespace(
             session=SimpleNamespace(session_key='different-session')
         )
-        self.assertEqual(\n            cache.get(_mfa_attempt_cache_key(self.user, other_session, 'verify')), 1\n        )
+        self.assertEqual(
+            cache.get(_mfa_attempt_cache_key(self.user, other_session, 'verify')),
+            1,
+        )
         self.assertFalse(_mfa_is_throttled(self.user, self.request, 'enrol'))
 
     def test_success_reset_clears_only_matching_scope(self):
@@ -52,4 +58,7 @@ class MfaAttemptThrottleTests(SimpleTestCase):
         _record_mfa_failure(self.user, self.request, 'enrol')
         _clear_mfa_failures(self.user, self.request, 'verify')
         self.assertFalse(_mfa_is_throttled(self.user, self.request, 'verify'))
-        self.assertEqual(cache.get(_mfa_attempt_cache_key(self.user, self.request, 'enrol')), 1)
+        self.assertEqual(
+            cache.get(_mfa_attempt_cache_key(self.user, self.request, 'enrol')),
+            1,
+        )
