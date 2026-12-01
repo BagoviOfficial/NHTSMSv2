@@ -63,14 +63,11 @@ class ComplianceCardPublicVerificationSecurityTests(TestCase):
         self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
 
     def test_invalid_token_returns_not_found_without_cache_headers(self):
-        self.evaluate_patcher.stop()
-        self.evaluate_patcher = patch(
+        with patch(
             "nht_sacco.apps.vehicles.views.ComplianceCardService.evaluate_live_status",
             return_value={**self.safe_result, "outcome": "INVALID"},
-        )
-        self.evaluate_patcher.start()
-
-        response = self.client.get(self.url, HTTP_X_REAL_IP="198.51.100.27")
+        ):
+            response = self.client.get(self.url, HTTP_X_REAL_IP="198.51.100.27")
 
         self.assertEqual(response.status_code, 404)
         self.assertIn("no-store", response["Cache-Control"])
