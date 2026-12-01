@@ -18,6 +18,7 @@ import { MaintenancePage, IncidentsPage, GovernancePage, NotificationsPage } fro
 import { MemberPortalPage, DriverPortalPage } from './pages/portals.js';
 import { SuperAdminConsolePage, SettingsCenterPage, AuditTrailPage, ReportsPage } from './pages/admin_center.js';
 import { PublicVerifyPage, ReceiptDetailPage } from './pages/public_pages.js';
+import { MfaChallengePage } from './pages/mfa.js';
 
 const ROUTE_MAP = {
     'superadmin': SuperAdminConsolePage,
@@ -113,7 +114,9 @@ function App() {
         try {
             const data = await apiFetch('/api/v1/auth/me/');
             setMe(data);
-            if (data.authenticated) {
+            if (data.mfa_required) {
+                setRoute('mfa-challenge');
+            } else if (data.authenticated) {
                 const def = resolveDefaultRoute(data);
                 setRoute(getHashRoute(def));
             }
@@ -170,14 +173,28 @@ function App() {
                 <${MUI.CircularProgress} />
             </${MUI.Box}>
         `;
+    } else if (me.mfa_required) {
+        content = html`<${MfaChallengePage}
+            branding=${me.branding}
+            notify=${notify}
+            onVerified=${(payload) => {
+                setMe(payload);
+                const def = resolveDefaultRoute(payload);
+                navigate(def);
+            }}
+        />`;
     } else if (!me.authenticated) {
         content = html`
             <${LoginPage}
                 branding=${me.branding}
                 onLoginSuccess=${(payload) => {
                     setMe(payload);
-                    const def = resolveDefaultRoute(payload);
-                    navigate(def);
+                    if (payload.mfa_required) {
+                        navigate('mfa-challenge');
+                    } else {
+                        const def = resolveDefaultRoute(payload);
+                        navigate(def);
+                    }
                 }}
             />
         `;
