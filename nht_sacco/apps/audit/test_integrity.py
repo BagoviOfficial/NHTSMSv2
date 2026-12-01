@@ -2,9 +2,11 @@ from io import StringIO
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import DatabaseError, connection, transaction
 from django.test import TestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
+from nht_sacco.apps.audit.integrity import AuditChainIntegrityError, verify_audit_chain
 
 
 class AuditChainIntegrityTests(TestCase):
@@ -20,10 +22,14 @@ class AuditChainIntegrityTests(TestCase):
         self.assertEqual(state.last_event_id, second.pk)
 
     def test_management_command_verifies_a_valid_chain(self):
+        expected_count = AuditLog.objects.count() + 1
         AuditLog.log_action(action=AuditAction.CREATE, entity_type='PAYMENT', entity_id='p-1')
         output = StringIO()
         call_command('verify_audit_chain', stdout=output)
-        self.assertIn('Audit chain verified: 1 event(s)', output.getvalue())
+        self.assertIn(
+            f'Audit chain verified: {expected_count} event(s)',
+            output.getvalue(),
+        )
 
     def test_model_update_and_delete_are_rejected(self):
         entry = AuditLog.log_action(action=AuditAction.CREATE, entity_type='MEMBER', entity_id='m-1')
@@ -41,3 +47,105 @@ class AuditChainIntegrityTests(TestCase):
             AuditLog.objects.filter(pk=entry.pk).delete()
         with self.assertRaises(ValidationError):
             AuditLog.objects.bulk_create([])
+
+    def test_verifier_detects_payload_tampering_bypassing_model_guards(self):
+        entry = AuditLog.log_action(
+            action=AuditAction.CREATE,
+            entity_type='PAYMENT',
+            entity_id='original-payment',
+        )
+
+        # The database trigger must reject ordinary out-of-band UPDATEs.
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'UPDATE audit_log SET entity_id = %s WHERE id = %s',
+                        ['tampered-payment', str(entry.pk)],
+                    )
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.entity_id, 'original-payment')
+        self.assertTrue(verify_audit_chain()['ok'])
+
+        # SET LOCAL session_replication_role simulates a privileged trigger
+        # bypass without DDL. The savepoint rollback restores both the row and
+        # the session setting, while TestCase avoids TRUNCATE-based teardown.
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute('SET LOCAL session_replication_role = replica')
+                cursor.execute(
+                    'UPDATE audit_log SET entity_id = %s WHERE id = %s',
+                    ['tampered-payment', str(entry.pk)],
+                )
+
+            with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit event hash mismatch'):
+                verify_audit_chain()
+
+            transaction.set_rollback(True)
+
+    def test_verifier_detects_a_modified_predecessor_link(self):
+        AuditLog.log_action(
+            action=AuditAction.CREATE,
+            entity_type='MEMBER',
+            entity_id='member-1',
+        )
+        second = AuditLog.log_action(
+            action=AuditAction.UPDATE,
+            entity_type='MEMBER',
+            entity_id='member-1',
+        )
+
+        # First prove the append-only trigger rejects the attempted mutation.
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
+                        ['', str(second.pk)],
+                    )
+
+        second.refresh_from_db()
+        self.assertNotEqual(second.previous_hash, '')
+        self.assertTrue(verify_audit_chain()['ok'])
+
+        # Bypass the append-only trigger only within this savepoint. Rolling
+        # back restores the modified row and the local replication setting.
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute('SET LOCAL session_replication_role = replica')
+                cursor.execute(
+                    'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
+                    ['', str(second.pk)],
+                )
+
+            with self.assertRaisesRegex(
+                AuditChainIntegrityError,
+                'Audit chain predecessor mismatch',
+            ):
+                verify_audit_chain()
+
+            transaction.set_rollback(True)
+
+    def test_timestamp_is_persisted_as_part_of_the_event_digest(self):
+        entry = AuditLog.log_action(
+            action=AuditAction.SYSTEM,
+            entity_type='TIMESTAMP_TEST',
+            entity_id='stable-timestamp',
+        )
+        entry.refresh_from_db()
+
+        import hashlib
+        import json
+
+        canonical = json.dumps(
+            AuditLog._hash_payload(entry),
+            sort_keys=True,
+            separators=(',', ':'),
+            ensure_ascii=False,
+        )
+        expected = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+        self.assertIsNotNone(entry.timestamp)
+        self.assertEqual(entry.event_hash, expected)
+

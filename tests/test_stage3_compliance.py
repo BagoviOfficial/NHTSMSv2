@@ -218,6 +218,36 @@ class TestComplianceEngine:
         assert alert.days_remaining == 7
 
 
+    def test_daily_compliance_scan_is_idempotent_for_same_day(self, vehicle_one):
+        dt = DocumentType.objects.create(
+            name='Idempotency Inspection',
+            category=DocumentCategory.INSPECTION,
+            is_mandatory_for_vehicle=True,
+            reminder_thresholds=[30, 14, 7, 3, 0],
+        )
+        Document.objects.create(
+            document_type=dt,
+            vehicle=vehicle_one,
+            reference_number='IDEMPOTENCY-7DAY-001',
+            issue_date=date.today() - timedelta(days=100),
+            expiry_date=date.today() + timedelta(days=7),
+            file=SimpleUploadedFile('idempotency.pdf', b'test'),
+            status=VerificationStatus.VERIFIED,
+        )
+
+        first = ComplianceService.run_daily_compliance_scan()
+        second = ComplianceService.run_daily_compliance_scan()
+
+        alerts = ComplianceAlert.objects.filter(
+            vehicle=vehicle_one,
+            document__reference_number='IDEMPOTENCY-7DAY-001',
+            alert_type=ComplianceAlert.AlertType.UPCOMING_EXPIRY,
+        )
+        assert first['alerts_created'] >= 1
+        assert second['alerts_created'] == 0
+        assert alerts.count() == 1
+
+
 @pytest.mark.django_db
 class TestPublicQRVerificationView:
     def test_public_qr_verification_endpoint(self, client, vehicle_one):
