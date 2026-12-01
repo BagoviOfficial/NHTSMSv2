@@ -36,6 +36,19 @@ of notification queuing. A notification queue failure is recorded against the
 escalation and retried on subsequent scheduled runs; it does not change case
 status or erase the escalation event.
 
+## Audit evidence
+
+Notification queue outcomes are written to the chained audit log as
+`SECURITY_INCIDENT_ESCALATION_NOTIFICATION` system events. Successful queue
+events record the case reference, escalation level, in-app channel and recipient
+count; they do not record recipient names, email addresses, phone numbers or
+message bodies. The first transition into a no-eligible-recipient state is also
+recorded. Repeated five-minute retries with the same condition do not create
+duplicate audit entries.
+
+These records prove that the application queued or could not queue an in-app
+notice; they do not prove that a person viewed or acknowledged it.
+
 ## Operations
 
 - Confirm Celery workers and Beat are running and using the same production
