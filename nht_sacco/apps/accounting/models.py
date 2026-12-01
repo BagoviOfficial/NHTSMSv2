@@ -170,8 +170,10 @@ class JournalEntry(models.Model):
 
     def verify_balance(self):
         """
-        Validates that total debits equal total credits for this journal entry.
+        Validates that a journal has at least two lines and total debits equal credits.
         """
+        if self.lines.count() < 2:
+            raise ValidationError(_("A journal entry requires at least two lines before posting."))
         total_debit = self.lines.aggregate(s=models.Sum('debit'))['s'] or Decimal('0.00')
         total_credit = self.lines.aggregate(s=models.Sum('credit'))['s'] or Decimal('0.00')
 
@@ -202,15 +204,23 @@ class JournalLine(models.Model):
             raise ValidationError(_("A journal line must contain one positive debit or one positive credit, never both."))
 
     def save(self, *args, **kwargs):
+        from django.db import transaction
         self.full_clean()
-        if self.journal_entry_id and JournalEntry.objects.filter(pk=self.journal_entry_id, is_posted=True).exists():
-            raise ValidationError(_("Lines belonging to a posted journal entry are immutable."))
-        return super().save(*args, **kwargs)
+        with transaction.atomic():
+            if self.journal_entry_id:
+                parent = JournalEntry.objects.select_for_update().get(pk=self.journal_entry_id)
+                if parent.is_posted:
+                    raise ValidationError(_("Lines belonging to a posted journal entry are immutable."))
+            return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        if self.journal_entry_id and JournalEntry.objects.filter(pk=self.journal_entry_id, is_posted=True).exists():
-            raise ValidationError(_("Lines belonging to a posted journal entry cannot be deleted."))
-        return super().delete(*args, **kwargs)
+        from django.db import transaction
+        with transaction.atomic():
+            if self.journal_entry_id:
+                parent = JournalEntry.objects.select_for_update().get(pk=self.journal_entry_id)
+                if parent.is_posted:
+                    raise ValidationError(_("Lines belonging to a posted journal entry cannot be deleted."))
+            return super().delete(*args, **kwargs)
 
     def __str__(self):
         return f"{self.account.code}: Dr KES {self.debit} | Cr KES {self.credit}"
