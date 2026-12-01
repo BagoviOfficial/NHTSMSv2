@@ -101,3 +101,7 @@ class SecurityIncidentCaseAPITests(TestCase):
             update.save()
         with self.assertRaises(ValidationError):
             update.delete()
+        with self.assertRaises(ValidationError):
+            SecurityIncidentCaseUpdate.objects.filter(pk=update.pk).update(notes='bulk alteration')
+        with self.assertRaises(ValidationError):
+            SecurityIncidentCaseUpdate.objects.filter(pk=update.pk).delete()
