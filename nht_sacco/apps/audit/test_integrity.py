@@ -2,7 +2,7 @@ from io import StringIO
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import connection
+from django.db import DatabaseError, connection, transaction
 from django.test import TestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
@@ -51,16 +51,35 @@ class AuditChainIntegrityTests(TestCase):
             entity_id='original-payment',
         )
 
-        # Simulate out-of-band database modification, which model-level
-        # immutability guards cannot prevent.
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'UPDATE audit_log SET entity_id = %s WHERE id = %s',
-                ['tampered-payment', str(entry.pk)],
-            )
+        # The database trigger must reject ordinary out-of-band UPDATEs.
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'UPDATE audit_log SET entity_id = %s WHERE id = %s',
+                        ['tampered-payment', str(entry.pk)],
+                    )
 
-        with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit event hash mismatch'):
-            verify_audit_chain()
+        entry.refresh_from_db()
+        self.assertEqual(entry.entity_id, 'original-payment')
+        self.assertTrue(verify_audit_chain()['ok'])
+
+        # Simulate a privileged/bypass-level database compromise in an
+        # isolated savepoint. Roll the mutation back after verifying that the
+        # hash-chain auditor detects it; never leave the test row altered.
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
+                cursor.execute(
+                    'UPDATE audit_log SET entity_id = %s WHERE id = %s',
+                    ['tampered-payment', str(entry.pk)],
+                )
+                cursor.execute('ALTER TABLE audit_log ENABLE TRIGGER USER')
+
+            with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit event hash mismatch'):
+                verify_audit_chain()
+
+            transaction.set_rollback(True)
 
     def test_verifier_detects_a_modified_predecessor_link(self):
         AuditLog.log_action(
@@ -74,14 +93,37 @@ class AuditChainIntegrityTests(TestCase):
             entity_id='member-1',
         )
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
-                ['', str(second.pk)],
-            )
+        # First prove the append-only trigger rejects the attempted mutation.
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
+                        ['', str(second.pk)],
+                    )
 
-        with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit chain predecessor mismatch'):
-            verify_audit_chain()
+        second.refresh_from_db()
+        self.assertNotEqual(second.previous_hash, '')
+        self.assertTrue(verify_audit_chain()['ok'])
+
+        # Exercise the verifier against a simulated privileged bypass, then
+        # roll the tampered row back to the savepoint.
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
+                cursor.execute(
+                    'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
+                    ['', str(second.pk)],
+                )
+                cursor.execute('ALTER TABLE audit_log ENABLE TRIGGER USER')
+
+            with self.assertRaisesRegex(
+                AuditChainIntegrityError,
+                'Audit chain predecessor mismatch',
+            ):
+                verify_audit_chain()
+
+            transaction.set_rollback(True)
 
     def test_timestamp_is_persisted_as_part_of_the_event_digest(self):
         entry = AuditLog.log_action(
