@@ -72,16 +72,10 @@ class PaymentReconciliationService:
         # 2. Check each Payment against Receipt and GL JournalEntry
         for payment in payments_qs:
             if payment.status == PaymentStatus.INITIATED:
-                recovered = False
-                if auto_recover_daraja and payment.idempotency_key:
-                    try:
-                        from .daraja import DarajaClient
-                        res = DarajaClient().query_transaction_status(payment.idempotency_key)
-                        if str(res.get('ResultCode')) == '0':
-                            recovered = True
-                    except Exception:
-                        recovered = False
-                if not recovered:
+                # A successful status-query response is not itself proof of settlement.
+                # Only the authenticated callback/settlement workflow may mutate payment,
+                # invoice, receipt and ledger records. Reconciliation remains read-only.
+                if True:
                     exc = ReconciliationException.objects.create(
                         run=run,
                         payment=payment,
@@ -90,18 +84,23 @@ class PaymentReconciliationService:
                         severity='MEDIUM',
                         description=(
                             f"Payment {payment.payment_reference} (KES {payment.amount}) remains in INITIATED state "
-                            f"for invoice {payment.invoice.invoice_number}."
+                            f"for invoice {payment.invoice.invoice_number}. "
+                            + ("Automatic recovery was requested but requires authenticated settlement confirmation; no records were changed."
+                               if auto_recover_daraja else "")
                         ),
                     )
                     exceptions_created.append(exc)
                 continue
 
             if payment.status == PaymentStatus.SUCCESS:
-                has_receipt = Receipt.objects.filter(payment=payment).exists()
-                has_journal = JournalEntry.objects.filter(reference=payment.payment_reference).exists()
+                receipt_count = Receipt.objects.filter(payment=payment).count()
+                journals = list(
+                    JournalEntry.objects.filter(reference=payment.payment_reference)
+                    .prefetch_related('lines')
+                )
                 is_clean = True
 
-                if not has_receipt:
+                if receipt_count == 0:
                     is_clean = False
                     exceptions_created.append(
                         ReconciliationException.objects.create(
@@ -113,7 +112,7 @@ class PaymentReconciliationService:
                             description=f"Settled payment {payment.payment_reference} has no issued Receipt.",
                         )
                     )
-                if not has_journal:
+                if not journals:
                     is_clean = False
                     exceptions_created.append(
                         ReconciliationException.objects.create(
@@ -125,16 +124,64 @@ class PaymentReconciliationService:
                             description=f"Settled payment {payment.payment_reference} has no matching General Ledger JournalEntry.",
                         )
                     )
+                if len(journals) > 1:
+                    is_clean = False
+                    exceptions_created.append(
+                        ReconciliationException.objects.create(
+                            run=run, payment=payment, invoice=payment.invoice,
+                            exception_type=ReconciliationException.ExceptionType.DUPLICATE_JOURNAL,
+                            severity='CRITICAL',
+                            description=f"Payment {payment.payment_reference} has {len(journals)} matching journal entries; exactly one is expected.",
+                        )
+                    )
+                for journal in journals:
+                    totals = journal.lines.aggregate(
+                        debit_total=Sum('debit'), credit_total=Sum('credit')
+                    )
+                    debit_total = totals['debit_total'] or Decimal('0.00')
+                    credit_total = totals['credit_total'] or Decimal('0.00')
+                    if not journal.is_posted:
+                        is_clean = False
+                        exceptions_created.append(
+                            ReconciliationException.objects.create(
+                                run=run, payment=payment, invoice=payment.invoice,
+                                exception_type=ReconciliationException.ExceptionType.UNPOSTED_JOURNAL,
+                                severity='CRITICAL',
+                                description=f"Journal {journal.entry_number} for payment {payment.payment_reference} is not posted.",
+                            )
+                        )
+                    if debit_total != credit_total or debit_total <= Decimal('0.00'):
+                        is_clean = False
+                        exceptions_created.append(
+                            ReconciliationException.objects.create(
+                                run=run, payment=payment, invoice=payment.invoice,
+                                exception_type=ReconciliationException.ExceptionType.UNBALANCED_JOURNAL,
+                                severity='CRITICAL',
+                                description=f"Journal {journal.entry_number} for payment {payment.payment_reference} is not balanced (debits KES {debit_total}; credits KES {credit_total}).",
+                            )
+                        )
+                    if debit_total != payment.amount or credit_total != payment.amount:
+                        is_clean = False
+                        exceptions_created.append(
+                            ReconciliationException.objects.create(
+                                run=run, payment=payment, invoice=payment.invoice,
+                                exception_type=ReconciliationException.ExceptionType.JOURNAL_AMOUNT_MISMATCH,
+                                severity='CRITICAL',
+                                description=f"Journal {journal.entry_number} totals do not match payment {payment.payment_reference} amount KES {payment.amount}.",
+                            )
+                        )
                 if is_clean:
                     matched_count += 1
                     total_matched_amount += payment.amount
 
         # 3. Check Invoice-level totals vs confirmed Payments (underpayment / overpayment / mismatch)
-        invoices_qs = Invoice.objects.exclude(status=InvoiceStatus.CANCELLED)
+        invoices_qs = Invoice.objects.filter(
+            payments__in=payments_qs
+        ).exclude(status=InvoiceStatus.CANCELLED).distinct()
         for inv in invoices_qs:
             settled_sum = (
-                inv.payments.filter(status=PaymentStatus.SUCCESS).aggregate(s=Sum('amount'))['s']
-                or Decimal('0.00')
+                payments_qs.filter(invoice=inv, status=PaymentStatus.SUCCESS)
+                .aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
             )
             if settled_sum > inv.total_amount and inv.total_amount > Decimal('0.00'):
                 exceptions_created.append(
