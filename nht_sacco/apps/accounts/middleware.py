@@ -20,6 +20,7 @@ class SessionSecurityMiddleware:
     MFA_ALLOWED_PATHS = {
         "/api/v1/auth/me/",
         "/api/v1/auth/mfa/verify/",
+        "/api/v1/auth/mfa/recover/",
         "/api/v1/auth/logout/",
     }
     SPA_SHELL_PATHS = {"/app/", "/admin/"}
