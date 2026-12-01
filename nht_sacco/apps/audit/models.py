@@ -241,3 +241,138 @@ class SecurityAlert(models.Model):
             entity_id=self.pk, change_details={'transition': 'RESOLVED', 'previous_status': previous_status, 'resolution_note': self.resolution_note},
         )
         return self
+
+
+from django.core.exceptions import ValidationError
+
+
+class SecurityIncidentStatus(models.TextChoices):
+    OPEN = 'OPEN', _('Open')
+    TRIAGE = 'TRIAGE', _('Triage')
+    INVESTIGATING = 'INVESTIGATING', _('Investigating')
+    CONTAINED = 'CONTAINED', _('Contained')
+    RESOLVED = 'RESOLVED', _('Resolved')
+    CLOSED = 'CLOSED', _('Closed')
+
+
+class SecurityIncidentPriority(models.IntegerChoices):
+    P1 = 1, _('P1 - Critical')
+    P2 = 2, _('P2 - High')
+    P3 = 3, _('P3 - Medium')
+    P4 = 4, _('P4 - Low')
+
+
+class SecurityIncidentCase(models.Model):
+    """Tracked response case linking security alerts to accountable actions."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    case_reference = models.CharField(max_length=32, unique=True, blank=True, db_index=True)
+    title = models.CharField(max_length=200)
+    summary = models.TextField()
+    severity = models.CharField(max_length=16, choices=SecurityAlertSeverity.choices, default=SecurityAlertSeverity.HIGH)
+    priority = models.PositiveSmallIntegerField(choices=SecurityIncidentPriority.choices, default=SecurityIncidentPriority.P2)
+    status = models.CharField(max_length=20, choices=SecurityIncidentStatus.choices, default=SecurityIncidentStatus.OPEN, db_index=True)
+    alerts = models.ManyToManyField(SecurityAlert, blank=True, related_name='incident_cases')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='created_security_cases')
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='assigned_security_cases')
+    sla_due_at = models.DateTimeField(null=True, blank=True)
+    containment_notes = models.TextField(blank=True, default='')
+    root_cause = models.TextField(blank=True, default='')
+    resolution_summary = models.TextField(blank=True, default='')
+    opened_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', 'priority', 'created_at'], name='audit_case_status_prio_idx'),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.case_reference:
+            self.case_reference = f"SEC-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+        super().save(*args, **kwargs)
+
+    def record_update(self, author, notes, *, new_status=None, update_type='NOTE'):
+        clean_notes = (notes or '').strip()
+        if not clean_notes:
+            raise ValidationError(_('A case update note is required.'))
+        allowed = {
+            SecurityIncidentStatus.OPEN: {SecurityIncidentStatus.TRIAGE, SecurityIncidentStatus.INVESTIGATING, SecurityIncidentStatus.CLOSED},
+            SecurityIncidentStatus.TRIAGE: {SecurityIncidentStatus.INVESTIGATING, SecurityIncidentStatus.CONTAINED, SecurityIncidentStatus.CLOSED},
+            SecurityIncidentStatus.INVESTIGATING: {SecurityIncidentStatus.CONTAINED, SecurityIncidentStatus.RESOLVED, SecurityIncidentStatus.CLOSED},
+            SecurityIncidentStatus.CONTAINED: {SecurityIncidentStatus.INVESTIGATING, SecurityIncidentStatus.RESOLVED, SecurityIncidentStatus.CLOSED},
+            SecurityIncidentStatus.RESOLVED: {SecurityIncidentStatus.CLOSED, SecurityIncidentStatus.INVESTIGATING},
+            SecurityIncidentStatus.CLOSED: set(),
+        }
+        previous = self.status
+        if new_status and new_status != previous and new_status not in allowed.get(previous, set()):
+            raise ValidationError(_('This security case status transition is not permitted.'))
+        with transaction.atomic():
+            if new_status and new_status != previous:
+                self.status = new_status
+                now = timezone.now()
+                if new_status == SecurityIncidentStatus.RESOLVED:
+                    self.resolved_at = now
+                elif new_status == SecurityIncidentStatus.CLOSED:
+                    self.closed_at = now
+                elif previous in (SecurityIncidentStatus.RESOLVED, SecurityIncidentStatus.CLOSED):
+                    self.resolved_at = None
+                    self.closed_at = None
+                self.save(update_fields=['status', 'resolved_at', 'closed_at', 'updated_at'])
+            update = SecurityIncidentCaseUpdate.objects.create(
+                case=self, author=author, notes=clean_notes,
+                update_type=update_type, previous_status=previous,
+                new_status=self.status,
+            )
+            AuditLog.log_action(
+                actor=author, action=AuditAction.UPDATE,
+                entity_type='SECURITY_INCIDENT_CASE', entity_id=self.case_reference,
+                change_details={
+                    'update_id': str(update.pk), 'update_type': update_type,
+                    'previous_status': previous, 'new_status': self.status,
+                },
+            )
+        return update
+
+
+class SecurityIncidentCaseUpdateQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-updated.'))
+
+    def delete(self):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-deleted.'))
+
+    def bulk_create(self, *args, **kwargs):
+        raise ValidationError(_('Security incident timeline entries must be created individually.'))
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-updated.'))
+
+
+class SecurityIncidentCaseUpdate(models.Model):
+    """Append-only response timeline entry."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    case = models.ForeignKey(SecurityIncidentCase, on_delete=models.PROTECT, related_name='updates')
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    notes = models.TextField()
+    update_type = models.CharField(max_length=24, default='NOTE')
+    previous_status = models.CharField(max_length=20, blank=True, default='')
+    new_status = models.CharField(max_length=20, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = SecurityIncidentCaseUpdateQuerySet.as_manager()
+
+    class Meta:
+        ordering = ['created_at']
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError(_('Security incident timeline entries are immutable.'))
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(_('Security incident timeline entries cannot be deleted.'))

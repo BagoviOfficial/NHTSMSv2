@@ -166,3 +166,14 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Added regression tests for successful verification, a mismatched chain head, explicit integrity failures and unexpected verifier failures.
 - Added operational guidance for external log collection, alerting, evidence preservation and response. External log retention and alert delivery remain deployment responsibilities.
 - Verification status: implementation submitted for CI; no test execution, Celery Beat runtime, external log delivery or PostgreSQL deployment behaviour is claimed as verified.
+
+
+## Phase XVII — security incident case management
+
+- Added dedicated security incident cases linked to one or more source `SecurityAlert` records.
+- Each case records a unique reference, severity, priority, owner, SLA due time, containment notes, root-cause analysis and resolution summary.
+- Added an append-only response timeline. Timeline entries cannot be updated or deleted through the model API.
+- Added Super Administrator-only API endpoints to create, list, inspect, assign, update response notes and advance case status.
+- Case status transitions are explicitly constrained; each status change and timeline update is recorded through the existing chained audit writer.
+- Added API and model regression coverage for role restrictions, alert linkage, valid/invalid transitions and timeline immutability.
+- Verification status: source and migration committed to the feature branch; Django tests, migration execution, PostgreSQL locking and frontend integration remain unverified pending CI/deployment validation.
