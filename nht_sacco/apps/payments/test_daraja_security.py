@@ -2,12 +2,12 @@
 
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, override_settings
+from django.test import TestCase, override_settings
 
 from nht_sacco.apps.payments.daraja import DarajaClient
 
 
-class DarajaCallbackSecurityTests(SimpleTestCase):
+class DarajaCallbackSecurityTests(TestCase):
     @override_settings(TESTING=False, MPESA_CALLBACK_TOKEN="")
     @patch("nht_sacco.apps.payments.daraja.ConfigurationService.get_secret", return_value="")
     def test_production_callback_fails_closed_without_configured_secret(self, get_secret):
