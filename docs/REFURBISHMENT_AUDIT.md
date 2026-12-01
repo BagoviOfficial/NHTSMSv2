@@ -94,3 +94,14 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Added focused tests for the configured threshold, cross-session account-level counting, purpose separation and successful counter reset.
 - Operational requirement: production Redis must be reachable by every web worker. The cache is intentionally not a substitute for account recovery; recovery codes, recovery identity checks and mandatory MFA enrolment remain separate policy work.
 - Verification status: static implementation review only; the Django test suite, Redis integration and production behaviour have not been executed here.
+
+## Phase XI — One-time MFA recovery credentials
+
+- Added a dedicated recovery-code model that stores only Django password hashes; plaintext recovery codes are returned once at issuance and are not persisted.
+- Users must re-enter their current password to issue or replace a recovery set. If TOTP is enabled, the current session must already have completed the authenticator challenge.
+- Each issuance creates ten high-entropy codes and revokes all previously unused codes. Responses are marked private/no-store.
+- A recovery code can complete only an active pending MFA challenge for an account with a confirmed TOTP device. Redemption is rate-limited using the Phase X account-level cache counter and the selected code is marked consumed inside a database transaction.
+- Failed and successful recovery attempts, and recovery-set replacement, generate security audit events without recording the submitted or issued codes.
+- Added a migration and API regression tests for password reauthentication, one-time redemption, code count, hashing and cache headers.
+- Operational guidance: users must store recovery codes in a secure password manager or other approved secure location. Support staff must never ask users to disclose a recovery code. A lost authenticator and lost recovery set still require a separately verified administrative identity-recovery procedure.
+- Verification status: static review only; migrations, tests, PostgreSQL concurrent redemption and full browser sign-in flow have not been executed here.
