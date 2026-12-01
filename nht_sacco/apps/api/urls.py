@@ -1,7 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
-from . import views_auth, views_fleet, views_finance, views_ops
+from . import views_auth, views_fleet, views_finance, views_ops, views_security
 
 app_name = 'api'
 
@@ -42,6 +42,7 @@ router.register(r'notification-templates', views_ops.NotificationTemplateViewSet
 router.register(r'announcements', views_ops.AnnouncementViewSet, basename='announcement')
 router.register(r'audit-logs', views_ops.AuditLogViewSet, basename='audit_log')
 router.register(r'security-alerts', views_ops.SecurityAlertViewSet, basename='security_alert')
+router.register(r'security-cases', views_security.SecurityIncidentCaseViewSet, basename='security_case')
 
 urlpatterns = [
     path('auth/me/', views_auth.AuthMeAPIView.as_view(), name='auth_me'),
