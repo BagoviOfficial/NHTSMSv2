@@ -6,6 +6,7 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 import logging
+from django.db import connection
 from django.http import JsonResponse
 from django.views.generic import RedirectView
 from nht_sacco.apps.vehicles.views import VehicleQRVerificationView, ComplianceCardPublicVerifyView
@@ -20,7 +21,6 @@ def health_live(request):
 
 def health_ready(request):
     """Readiness probe: verifies database connectivity."""
-    from django.db import connection
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1;")
