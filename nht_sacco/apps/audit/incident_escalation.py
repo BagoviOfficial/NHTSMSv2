@@ -72,7 +72,20 @@ def _queue_in_app_notifications(escalation):
             if not recipients:
                 # Do not mark delivery complete when nobody can receive the notice.
                 # The scheduled evaluator will retry after an eligible recipient exists.
-                event.notification_error = 'No active escalation recipients are currently eligible.'
+                error = 'No active escalation recipients are currently eligible.'
+                if event.notification_error != error:
+                    AuditLog.log_action(
+                        action=AuditAction.SYSTEM,
+                        entity_type='SECURITY_INCIDENT_ESCALATION_NOTIFICATION',
+                        entity_id=event.pk,
+                        change_details={
+                            'case_reference': case.case_reference,
+                            'level': event.level,
+                            'result': 'NO_ELIGIBLE_RECIPIENTS',
+                            'channel': 'IN_APP',
+                        },
+                    )
+                event.notification_error = error
                 event.save(update_fields=['notification_error'])
                 logger.warning(
                     'No active recipients for security escalation %s; notification queue will retry.',
@@ -97,6 +110,18 @@ def _queue_in_app_notifications(escalation):
             event.notification_created_at = timezone.now()
             event.notification_error = ''
             event.save(update_fields=['notification_created_at', 'notification_error'])
+            AuditLog.log_action(
+                action=AuditAction.SYSTEM,
+                entity_type='SECURITY_INCIDENT_ESCALATION_NOTIFICATION',
+                entity_id=event.pk,
+                change_details={
+                    'case_reference': case.case_reference,
+                    'level': event.level,
+                    'result': 'QUEUED',
+                    'channel': 'IN_APP',
+                    'recipient_count': len(recipients),
+                },
+            )
             return len(recipients)
     except Exception as exc:
         logger.exception(
