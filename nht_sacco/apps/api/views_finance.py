@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal
 from django.core.exceptions import PermissionDenied, ValidationError as DjangoValidationError
 from django.db import transaction
@@ -7,6 +8,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.exceptions import APIException
 from rest_framework.views import APIView
 
 from nht_sacco.apps.accounts.models import UserRole
@@ -47,6 +49,31 @@ from .serializers import (
     ReconciliationRunSerializer,
     ServiceItemSerializer,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class InvoiceAccountingPostingError(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = (
+        'The invoice could not be issued because its accounting entry could not be posted. '
+        'No invoice was committed; please contact the finance administrator.'
+    )
+    default_code = 'invoice_accounting_posting_failed'
+
+
+def post_invoice_accounting_or_fail(invoice, user):
+    """Fail the enclosing invoice transaction if its ledger posting fails."""
+    try:
+        return AccountingService.post_invoice_issuance(invoice, user=user)
+    except Exception:
+        logger.exception(
+            'Invoice accounting posting failed; rolling back invoice issuance '
+            '(invoice_id=%s).',
+            getattr(invoice, 'pk', None),
+        )
+        raise InvoiceAccountingPostingError() from None
+
 
 FinanceWriteOrAuditorRead = role_permission_factory(FINANCE_STAFF_ROLES | {UserRole.CHAIRMAN}, allow_auditor_read=True)
 FinanceOrMemberAccess = role_permission_factory(FINANCE_STAFF_ROLES | {UserRole.CHAIRMAN, UserRole.SECRETARY, UserRole.MEMBER}, allow_auditor_read=True)
@@ -143,10 +170,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
                 quantity=qty,
             )
         invoice.recalculate_totals()
-        try:
-            AccountingService.post_invoice_issuance(invoice, user=request.user)
-        except Exception:
-            pass
+        post_invoice_accounting_or_fail(invoice, request.user)
 
         AuditLog.log_action(
             actor=request.user,

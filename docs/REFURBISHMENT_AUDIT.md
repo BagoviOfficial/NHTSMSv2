@@ -19,7 +19,9 @@ This review inspects selected deployment, Django configuration, payment, account
 6. **Manual voucher concurrency:** voucher review obtains a row-level lock before checking and changing the persisted record.
 7. **Private document access:** unauthorised document requests are audited and return the same not-found result as an unknown identifier, reducing document-existence disclosure. Download responses are marked private/no-store and set `X-Content-Type-Options: nosniff`.
 8. **Regression coverage:** added focused tests for readiness handling, payment callback security and private-document access denial.
-9. **RBAC regression coverage:** added tests for anonymous denial, administrator elevation, role boundaries, auditor read-only access, role-factory behaviour and member queryset scoping.\n10. **TOTP session enforcement:** confirmed-device accounts are required to complete a session-bound challenge before protected application routes and APIs are available. The SPA now presents a dedicated authenticator challenge, and successful enrolment verification is bound to the current session.
+9. **RBAC regression coverage:** added tests for anonymous denial, administrator elevation, role boundaries, auditor read-only access, role-factory behaviour and member queryset scoping.
+10. **TOTP session enforcement:** confirmed-device accounts are required to complete a session-bound challenge before protected application routes and APIs are available. The SPA now presents a dedicated authenticator challenge, and successful enrolment verification is bound to the current session.
+11. **Invoice/ledger atomicity:** invoice issuance now fails closed if its double-entry journal cannot be posted. The API returns a generic service-unavailable error while logging diagnostic detail server-side; the enclosing transaction is allowed to roll back instead of silently committing an invoice without its ledger entry.
 
 ## Findings requiring follow-up
 
@@ -31,6 +33,7 @@ This review inspects selected deployment, Django configuration, payment, account
 | High | CI and database | PostgreSQL-backed CI is configured, but a green workflow run has not yet been evidenced here. | Confirm PostgreSQL integration tests and migration checks pass on the merged commit. |
 | High | Private documents | Download access is role- and ownership-checked. | Add end-to-end tests for owner access, staff-role boundaries, driver ownership, missing files and storage isolation. |
 | High | Payments | Callback correlation and voucher locking have been hardened. | Exercise duplicate, delayed, malformed and out-of-order callbacks against PostgreSQL; verify one payment produces one receipt and one balanced journal. |
+| High | Invoice accounting | Invoice creation previously swallowed every ledger-posting exception and could return success without a corresponding journal. | Verify transaction rollback under PostgreSQL when account configuration, period creation or journal posting fails. |
 | Medium | Audit trail | Audit entries reject ordinary model updates and deletes. | Review database-level access, admin actions, retention and backup controls; application-level immutability alone is not tamper-proof against database administrators. |
 | Medium | Browser security | Current CSP allowances support inline scripts/styles. | Inventory frontend dependencies and progressively remove unsafe inline allowances using nonces or hashes where feasible. |
 | Medium | Operations | Backup and recovery guidance exists. | Perform a clean-environment restore drill including database, private media and encryption-key custody. |
