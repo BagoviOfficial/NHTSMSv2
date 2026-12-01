@@ -28,7 +28,7 @@ from nht_sacco.apps.notifications.models import (
     CommunicationPreference,
     Announcement,
 )
-from nht_sacco.apps.audit.models import AuditLog, SecurityAlert
+from nht_sacco.apps.audit.models import AuditLog, SecurityAlert, SecurityIncidentCase, SecurityIncidentCaseUpdate
 
 
 class UserManagementSerializer(serializers.ModelSerializer):
@@ -790,3 +790,49 @@ class SecurityAlertSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at',
         ]
         read_only_fields = fields
+
+
+
+class SecurityIncidentCaseUpdateSerializer(serializers.ModelSerializer):
+    author_username = serializers.CharField(source='author.username', read_only=True)
+
+    class Meta:
+        model = SecurityIncidentCaseUpdate
+        fields = [
+            'id', 'author_username', 'notes', 'update_type',
+            'previous_status', 'new_status', 'created_at',
+        ]
+        read_only_fields = fields
+
+
+class SecurityIncidentCaseSerializer(serializers.ModelSerializer):
+    alerts = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=SecurityAlert.objects.all(), required=False,
+    )
+    created_by_username = serializers.CharField(source='created_by.username', read_only=True)
+    assigned_to_username = serializers.CharField(source='assigned_to.username', read_only=True, default='')
+    updates = SecurityIncidentCaseUpdateSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = SecurityIncidentCase
+        fields = [
+            'id', 'case_reference', 'title', 'summary', 'severity', 'priority',
+            'status', 'alerts', 'created_by', 'created_by_username',
+            'assigned_to', 'assigned_to_username', 'sla_due_at',
+            'containment_notes', 'root_cause', 'resolution_summary',
+            'opened_at', 'resolved_at', 'closed_at', 'updates',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = [
+            'id', 'case_reference', 'status', 'created_by',
+            'created_by_username', 'assigned_to', 'assigned_to_username',
+            'opened_at', 'resolved_at', 'closed_at', 'updates',
+            'created_at', 'updated_at',
+        ]
+
+    def create(self, validated_data):
+        alerts = validated_data.pop('alerts', [])
+        case = SecurityIncidentCase.objects.create(**validated_data)
+        if alerts:
+            case.alerts.set(alerts)
+        return case
