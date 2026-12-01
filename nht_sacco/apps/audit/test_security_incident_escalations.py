@@ -88,3 +88,16 @@ class SecurityIncidentEscalationTests(TestCase):
         event = SecurityIncidentEscalation.objects.get(case=self.case)
         self.assertFalse(event.notification_created_at)
         self.assertIn('notification store unavailable', event.notification_error)
+
+
+class SecurityIncidentEscalationScheduleTests(TestCase):
+    def test_celery_beat_registers_incident_sla_evaluator_every_five_minutes(self):
+        from django.conf import settings
+
+        entry = settings.CELERY_BEAT_SCHEDULE.get('security-incident-sla-escalation')
+        self.assertIsNotNone(entry)
+        self.assertEqual(
+            entry['task'],
+            'nht_sacco.apps.audit.tasks.task_escalate_security_incident_cases',
+        )
+        self.assertEqual(entry['schedule'], 300.0)
