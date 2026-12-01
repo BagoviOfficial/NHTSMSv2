@@ -1,6 +1,6 @@
 # Northern Highways Transporters SACCO Management System (NHT-SMS)
 
-[![Release](https://img.shields.io/badge/Release-v1.5.0-blue.svg)](https://github.com/northernhighways/nht-sms)
+[![Release](https://img.shields.io/badge/Release-v1.5.0-blue.svg)](https://github.com/BagoviOfficial/NHTSMSv2)
 [![Security Standard](https://img.shields.io/badge/Security-OWASP%20ASVS%20Level%202-green.svg)](docs/SECURITY.md)
 [![Python](https://img.shields.io/badge/Python-3.15-blue.svg)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django-6.1.3-green.svg)](https://www.djangoproject.com/)
@@ -103,8 +103,8 @@ flowchart TD
 ### 4.2 Installation
 ```bash
 # 1. Clone repository
-git clone https://github.com/bagoviofficial/NHT-SMS.git
-cd nht-sms
+git clone https://github.com/BagoviOfficial/NHTSMSv2.git
+cd NHTSMSv2
 
 # 2. Create virtual environment
 python -m venv venv
@@ -142,10 +142,11 @@ Navigate to `http://127.0.0.1:8000/app/` for the Material UI SPA or `http://127.
 ```bash
 # 1. Configure production environment
 cp .env.production.example .env.production
-# Securely edit database passwords, secret keys, and domain names in .env.production
+# Securely replace every placeholder; do not commit this file.
 
-# 2. Build and launch multi-container stack
-docker compose up -d --build
+# 2. Build and launch the stack. --env-file is required because Compose
+#    variable interpolation does not automatically read .env.production.
+docker compose --env-file .env.production up -d --build
 
 # 3. Verify container health
 docker compose ps
@@ -159,7 +160,7 @@ Refer to the comprehensive [Ubuntu VPS Deployment Guide](docs/DEPLOYMENT_GUIDE.m
 
 ## 6. Documentation Directory
 
-A complete suite of 15 technical and operational guides is maintained in the `docs/` directory:
+Technical and operational guides are maintained in the `docs/` directory:
 
 1. [Project Status & Verification Matrix](PROJECT_STATUS.md)
 2. [System Architecture Document](docs/SYSTEM_ARCHITECTURE.md)
