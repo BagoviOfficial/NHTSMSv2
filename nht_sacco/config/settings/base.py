@@ -336,3 +336,16 @@ SETTINGS_ENCRYPTION_KEY_FALLBACKS = env.list('SETTINGS_ENCRYPTION_KEY_FALLBACKS'
 
 
 
+
+
+// Security incident SLA escalation policy. Thresholds are minutes after the
+// case's SLA due time; levels are cumulative and independently deduplicated.
+// P1: due, +15m, +60m; P2: due, +30m, +120m;
+// P3: due, +120m, +480m; P4: due, +1440m, +2880m.
+SECURITY_INCIDENT_ESCALATION_ENABLED = env.bool('SECURITY_INCIDENT_ESCALATION_ENABLED', default=True)
+SECURITY_INCIDENT_ESCALATION_THRESHOLDS = {
+    1: [0, 15, 60],
+    2: [0, 30, 120],
+    3: [0, 120, 480],
+    4: [0, 1440, 2880],
+}
