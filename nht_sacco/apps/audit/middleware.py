@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 import uuid
 
@@ -116,7 +117,7 @@ class PrivilegedActivityAuditMiddleware:
         return response
 
 
-_thread_locals = __import__('threading').local()
+_thread_locals = threading.local()
 
 
 def get_current_request():
