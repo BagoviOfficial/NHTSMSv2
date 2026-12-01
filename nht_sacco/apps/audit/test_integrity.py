@@ -2,6 +2,7 @@ from io import StringIO
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
@@ -41,3 +42,65 @@ class AuditChainIntegrityTests(TestCase):
             AuditLog.objects.filter(pk=entry.pk).delete()
         with self.assertRaises(ValidationError):
             AuditLog.objects.bulk_create([])
+
+    def test_verifier_detects_payload_tampering_bypassing_model_guards(self):
+        entry = AuditLog.log_action(
+            action=AuditAction.CREATE,
+            entity_type='PAYMENT',
+            entity_id='original-payment',
+        )
+
+        # Simulate out-of-band database modification, which model-level
+        # immutability guards cannot prevent.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'UPDATE audit_log SET entity_id = %s WHERE id = %s',
+                ['tampered-payment', str(entry.pk)],
+            )
+
+        with self.assertRaisesRegex(Exception, 'Audit event hash mismatch'):
+            call_command('verify_audit_chain')
+
+    def test_verifier_detects_a_modified_predecessor_link(self):
+        AuditLog.log_action(
+            action=AuditAction.CREATE,
+            entity_type='MEMBER',
+            entity_id='member-1',
+        )
+        second = AuditLog.log_action(
+            action=AuditAction.UPDATE,
+            entity_type='MEMBER',
+            entity_id='member-1',
+        )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
+                ['', str(second.pk)],
+            )
+
+        with self.assertRaisesRegex(Exception, 'Audit chain predecessor mismatch'):
+            call_command('verify_audit_chain')
+
+    def test_timestamp_is_persisted_as_part_of_the_event_digest(self):
+        entry = AuditLog.log_action(
+            action=AuditAction.SYSTEM,
+            entity_type='TIMESTAMP_TEST',
+            entity_id='stable-timestamp',
+        )
+        entry.refresh_from_db()
+
+        import hashlib
+        import json
+
+        canonical = json.dumps(
+            AuditLog._hash_payload(entry),
+            sort_keys=True,
+            separators=(',', ':'),
+            ensure_ascii=False,
+        )
+        expected = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+        self.assertIsNotNone(entry.timestamp)
+        self.assertEqual(entry.event_hash, expected)
+
