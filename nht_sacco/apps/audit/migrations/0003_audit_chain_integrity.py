@@ -3,6 +3,7 @@ import json
 
 from django.db import migrations, models
 import django.db.models.deletion
+from django.conf import settings
 
 
 def initialise_audit_chain_state(apps, schema_editor):
@@ -71,6 +72,11 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.AlterField(
+            model_name='auditlog',
+            name='actor',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='audit_actions', to=settings.AUTH_USER_MODEL),
+        ),
         migrations.CreateModel(
             name='AuditChainState',
             fields=[
