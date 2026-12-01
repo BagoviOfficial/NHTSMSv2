@@ -338,8 +338,23 @@ class SecurityIncidentCase(models.Model):
         return update
 
 
+class SecurityIncidentCaseUpdateQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-updated.'))
+
+    def delete(self):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-deleted.'))
+
+    def bulk_create(self, *args, **kwargs):
+        raise ValidationError(_('Security incident timeline entries must be created individually.'))
+
+    def bulk_update(self, *args, **kwargs):
+        raise ValidationError(_('Security incident timeline entries cannot be bulk-updated.'))
+
+
 class SecurityIncidentCaseUpdate(models.Model):
     """Append-only response timeline entry."""
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     case = models.ForeignKey(SecurityIncidentCase, on_delete=models.PROTECT, related_name='updates')
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -348,6 +363,8 @@ class SecurityIncidentCaseUpdate(models.Model):
     previous_status = models.CharField(max_length=20, blank=True, default='')
     new_status = models.CharField(max_length=20, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = SecurityIncidentCaseUpdateQuerySet.as_manager()
 
     class Meta:
         ordering = ['created_at']
