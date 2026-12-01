@@ -188,3 +188,11 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 - **Tamper-Evident Audit Logging (`apps/audit`):** Automated request middleware and model-level immutability enforcement.
 - **Health Check Probes:** Liveness probe (`/health/live/`) and readiness database connectivity probe (`/health/ready/`).
 - **Authentication Security:** `django-axes` brute-force lockout, `django-otp` TOTP MFA, and secure session management.
+
+
+## 2026-12-02 — Phase XXVI quality assurance
+
+- Stabilised audit event hashing by ensuring the timestamp used in the event digest is the same timestamp persisted by the database. The migration changes the field default for newly written events and does not rewrite historical audit records; verify existing chains before deployment and treat any historical mismatch as an integrity incident.
+- Corrected the PostgreSQL CI readiness probe to authenticate as the configured `postgres` service role and target `nht_sms_db`.
+- Updated regression tests to reflect the intentional anti-enumeration 404 response for private documents, generic payment failure acknowledgement, and journal posting only after balanced lines exist.
+- Corrected legacy TOTP verification to complete the same session-bound MFA marker used by the SPA challenge.
