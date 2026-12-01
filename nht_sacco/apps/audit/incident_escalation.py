@@ -154,13 +154,6 @@ def evaluate_security_incident_escalations(now=None):
                 # Concurrent workers may race on the unique case/level constraint.
                 continue
 
-    # Recover notifications for events whose first queue attempt failed.
-    pending = SecurityIncidentEscalation.objects.filter(
-        notification_created_at__isnull=True,
-        case__status__in=ACTIVE_STATUSES,
-    ).select_related('case', 'case__assigned_to')[:100]
-    for event in pending:
-        notification_count += _queue_in_app_notifications(event)
 
     return {
         'enabled': True,
