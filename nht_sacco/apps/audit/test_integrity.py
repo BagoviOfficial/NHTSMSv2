@@ -3,13 +3,13 @@ from io import StringIO
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
-from django.test import TestCase
+from django.test import TransactionTestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
 from nht_sacco.apps.audit.integrity import AuditChainIntegrityError, verify_audit_chain
 
 
-class AuditChainIntegrityTests(TestCase):
+class AuditChainIntegrityTests(TransactionTestCase):
     def test_events_are_linked_and_chain_state_tracks_head(self):
         first = AuditLog.log_action(action=AuditAction.CREATE, entity_type='VEHICLE', entity_id='v-1')
         second = AuditLog.log_action(action=AuditAction.UPDATE, entity_type='VEHICLE', entity_id='v-1')
@@ -64,9 +64,9 @@ class AuditChainIntegrityTests(TestCase):
         self.assertEqual(entry.entity_id, 'original-payment')
         self.assertTrue(verify_audit_chain()['ok'])
 
-        # Simulate a privileged/bypass-level database compromise in an
-        # isolated savepoint. Roll the mutation back after verifying that the
-        # hash-chain auditor detects it; never leave the test row altered.
+        # TransactionTestCase allows the rejected UPDATE transaction to end
+        # before PostgreSQL's transactional trigger DDL is issued. Simulate a
+        # privileged bypass, then roll back the altered row and DDL together.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
@@ -106,8 +106,8 @@ class AuditChainIntegrityTests(TestCase):
         self.assertNotEqual(second.previous_hash, '')
         self.assertTrue(verify_audit_chain()['ok'])
 
-        # Exercise the verifier against a simulated privileged bypass, then
-        # roll the tampered row back to the savepoint.
+        # Exercise the verifier against a simulated privileged bypass in a
+        # fresh transaction, then roll the tampered row and DDL back together.
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
