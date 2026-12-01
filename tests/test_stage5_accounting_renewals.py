@@ -139,11 +139,13 @@ class TestDoubleEntryLedger:
             reference='REF-IMMUT',
             narration='Original transaction',
             posted_by=treasurer,
-            is_posted=True
+            is_posted=False
         )
         JournalLine.objects.create(journal_entry=entry, account=a_exp, debit=Decimal('8000.00'))
         JournalLine.objects.create(journal_entry=entry, account=a_bank, credit=Decimal('8000.00'))
         entry.verify_balance()
+        entry.is_posted = True
+        entry.save(update_fields=['is_posted'])
 
         # 1. Direct delete must be blocked!
         with pytest.raises(ValidationError):
