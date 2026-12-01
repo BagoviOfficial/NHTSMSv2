@@ -3,13 +3,13 @@ from io import StringIO
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
-from django.test import TransactionTestCase
+from django.test import TestCase
 
 from nht_sacco.apps.audit.models import AuditAction, AuditChainState, AuditLog
 from nht_sacco.apps.audit.integrity import AuditChainIntegrityError, verify_audit_chain
 
 
-class AuditChainIntegrityTests(TransactionTestCase):
+class AuditChainIntegrityTests(TestCase):
     def test_events_are_linked_and_chain_state_tracks_head(self):
         first = AuditLog.log_action(action=AuditAction.CREATE, entity_type='VEHICLE', entity_id='v-1')
         second = AuditLog.log_action(action=AuditAction.UPDATE, entity_type='VEHICLE', entity_id='v-1')
@@ -22,10 +22,14 @@ class AuditChainIntegrityTests(TransactionTestCase):
         self.assertEqual(state.last_event_id, second.pk)
 
     def test_management_command_verifies_a_valid_chain(self):
+        expected_count = AuditLog.objects.count() + 1
         AuditLog.log_action(action=AuditAction.CREATE, entity_type='PAYMENT', entity_id='p-1')
         output = StringIO()
         call_command('verify_audit_chain', stdout=output)
-        self.assertIn('Audit chain verified: 1 event(s)', output.getvalue())
+        self.assertIn(
+            f'Audit chain verified: {expected_count} event(s)',
+            output.getvalue(),
+        )
 
     def test_model_update_and_delete_are_rejected(self):
         entry = AuditLog.log_action(action=AuditAction.CREATE, entity_type='MEMBER', entity_id='m-1')
@@ -64,17 +68,16 @@ class AuditChainIntegrityTests(TransactionTestCase):
         self.assertEqual(entry.entity_id, 'original-payment')
         self.assertTrue(verify_audit_chain()['ok'])
 
-        # TransactionTestCase allows the rejected UPDATE transaction to end
-        # before PostgreSQL's transactional trigger DDL is issued. Simulate a
-        # privileged bypass, then roll back the altered row and DDL together.
+        # SET LOCAL session_replication_role simulates a privileged trigger
+        # bypass without DDL. The savepoint rollback restores both the row and
+        # the session setting, while TestCase avoids TRUNCATE-based teardown.
         with transaction.atomic():
             with connection.cursor() as cursor:
-                cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
+                cursor.execute('SET LOCAL session_replication_role = replica')
                 cursor.execute(
                     'UPDATE audit_log SET entity_id = %s WHERE id = %s',
                     ['tampered-payment', str(entry.pk)],
                 )
-                cursor.execute('ALTER TABLE audit_log ENABLE TRIGGER USER')
 
             with self.assertRaisesRegex(AuditChainIntegrityError, 'Audit event hash mismatch'):
                 verify_audit_chain()
@@ -106,16 +109,15 @@ class AuditChainIntegrityTests(TransactionTestCase):
         self.assertNotEqual(second.previous_hash, '')
         self.assertTrue(verify_audit_chain()['ok'])
 
-        # Exercise the verifier against a simulated privileged bypass in a
-        # fresh transaction, then roll the tampered row and DDL back together.
+        # Bypass the append-only trigger only within this savepoint. Rolling
+        # back restores the modified row and the local replication setting.
         with transaction.atomic():
             with connection.cursor() as cursor:
-                cursor.execute('ALTER TABLE audit_log DISABLE TRIGGER USER')
+                cursor.execute('SET LOCAL session_replication_role = replica')
                 cursor.execute(
                     'UPDATE audit_log SET previous_hash = %s WHERE id = %s',
                     ['', str(second.pk)],
                 )
-                cursor.execute('ALTER TABLE audit_log ENABLE TRIGGER USER')
 
             with self.assertRaisesRegex(
                 AuditChainIntegrityError,
