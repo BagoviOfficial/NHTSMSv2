@@ -78,6 +78,14 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.AlterModelOptions(
+            name='auditlog',
+            options={
+                'ordering': ['-timestamp', '-id'],
+                'verbose_name': 'Audit Log Entry',
+                'verbose_name_plural': 'Audit Log Entries',
+            },
+        ),
         migrations.AlterField(
             model_name='auditlog',
             name='actor',
