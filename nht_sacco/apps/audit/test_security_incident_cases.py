@@ -84,7 +84,7 @@ class SecurityIncidentCaseAPITests(TestCase):
 
         response = self.client.post(
             f'/api/v1/security-cases/{case.pk}/update_status/',
-            {'status': SecurityIncidentStatus.CLOSED, 'note': 'Attempt premature closure.'},
+            {'status': SecurityIncidentStatus.OPEN, 'note': 'Attempt invalid backwards transition.'},
             format='json',
         )
         self.assertEqual(response.status_code, 409)
