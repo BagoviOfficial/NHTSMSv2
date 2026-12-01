@@ -7,6 +7,7 @@ from django.utils import timezone
 from nht_sacco.apps.accounts.models import User, UserRole
 from nht_sacco.apps.audit.models import (
     AuditChainState,
+    AuditLog,
     SecurityIncidentCase,
     SecurityIncidentEscalation,
     SecurityIncidentStatus,
