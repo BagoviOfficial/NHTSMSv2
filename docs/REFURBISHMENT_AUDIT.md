@@ -195,3 +195,19 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Registered the Phase XVIII incident SLA evaluator in `CELERY_BEAT_SCHEDULE` at five-minute intervals. The task implementation existed, but the schedule entry was absent, so Beat would not invoke it automatically.
 - Added a regression test asserting that the task is registered with the intended five-minute cadence.
 - Verification status: corrective source and test changes are committed for review; syntax/import checks, Django tests, migration checks and live Celery Beat operation remain unverified until CI/deployment validation.
+
+
+## Phase XX — escalation notification recipient retry safety
+
+- Notification queue completion is no longer recorded when no active Super Administrator or assigned active user can receive the in-app notice.
+- The escalation remains eligible for retry on the next scheduled evaluation; a later successful queue clears the recorded queue error.
+- Added regression coverage for recipient unavailability followed by recipient reactivation.
+- Verification status: source changes and regression tests are committed; test execution, PostgreSQL behaviour and live Celery Beat retry remain unverified.
+
+## Phase XXI — auditable escalation notification outcomes
+
+- Successful in-app notification queueing now emits a chained system audit event containing the case reference, escalation level, channel and recipient count.
+- The first transition to a no-eligible-recipient state is also audited. Repeated evaluations of the unchanged condition do not generate duplicate audit events.
+- Audit records deliberately exclude recipient names, contact details and notification message bodies.
+- Queue audit evidence confirms application queueing only; it does not establish that a recipient viewed or acknowledged a notice.
+- Verification status: regression assertions and operational documentation added; Django tests, PostgreSQL transactions and deployed notification behaviour remain unverified.
