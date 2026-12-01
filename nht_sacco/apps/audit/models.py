@@ -72,7 +72,7 @@ class AuditLog(models.Model):
     user_agent = models.TextField(blank=True)
     change_details = models.JSONField(default=dict, blank=True)
     outcome = models.CharField(max_length=20, choices=AuditOutcome.choices, default=AuditOutcome.SUCCESS)
-    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    timestamp = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
     previous_hash = models.CharField(max_length=64, blank=True, default='')
     event_hash = models.CharField(max_length=64, blank=True, default='')
 
