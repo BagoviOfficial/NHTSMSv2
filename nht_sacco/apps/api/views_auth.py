@@ -103,7 +103,7 @@ MFA_ATTEMPT_WINDOW_SECONDS = 300
 
 
 def _mfa_attempt_cache_key(user, request, purpose):
-    """Return a non-reversible, session-scoped key for MFA attempt tracking."""
+    """Return a non-reversible, account-scoped key for MFA attempt tracking."""
     # Account-scoped rather than session-scoped: creating a fresh session must
     # not reset the guessing budget for the same authenticated account.
     material = f"{purpose}:{user.pk}".encode("utf-8")
@@ -221,7 +221,7 @@ class AuthPasswordChangeAPIView(APIView):
 
 
 class AuthMfaVerifyAPIView(APIView):
-    """Complete the TOTP challenge with bounded, session-scoped attempts."""
+    """Complete the TOTP challenge with bounded, account-scoped attempts."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
