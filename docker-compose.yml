@@ -16,7 +16,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-nht_sms_db}
       POSTGRES_USER: ${POSTGRES_USER:-nht_sms_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nht_secure_pg_pass_2026}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production or the shell environment}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./scripts/backup_db.sh:/usr/local/bin/backup_db.sh:ro
