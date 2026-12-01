@@ -78,7 +78,7 @@ Do not interpret feature descriptions or historical project status claims as ind
 
 ## Phase IX — Credit-note and invoice allocation integrity
 
-- Invoice balances now distinguish cash payments from credit notes through a dedicated `credited_amount` field; the invoice API exposes this separately.
+- Invoice balances now distinguish cash payments from credit notes through a dedicated `credited_amount` field; the invoice API exposes this separately, member statements include credit-note credits, and reconciliation compares payments plus credits against invoice totals.
 - A data migration separates historical credit-note totals from the legacy `amount_paid` value, preserving the recorded cash-payment component and recalculating invoice status.
 - Credit-note issuance now locks the invoice, validates a finite positive amount against the remaining balance, creates the credit note and posts a balancing journal in one transaction.
 - Credit-note journals debit SACCO revenue and statutory payable in proportion to the invoice composition, then credit accounts receivable. Missing account configuration or posting failure rolls the transaction back.
