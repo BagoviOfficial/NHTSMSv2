@@ -4,6 +4,7 @@ Shared billing statement generation service used by both Member Portal and REST 
 
 from decimal import Decimal
 from nht_sacco.apps.payments.models import Payment, PaymentStatus
+from .models import CreditNote
 
 
 class BillingStatementService:
@@ -18,6 +19,12 @@ class BillingStatementService:
             Payment.objects.filter(invoice__member=member, status=PaymentStatus.SUCCESS)
             .select_related('invoice')
             .order_by('confirmed_at', 'created_at')
+        )
+
+        credit_notes = (
+            CreditNote.objects.filter(invoice__member=member)
+            .select_related('invoice')
+            .order_by('created_at')
         )
 
         entries = []
@@ -47,6 +54,19 @@ class BillingStatementService:
                 'description': f"Settlement towards {pay.invoice.invoice_number} ({pay.get_method_display()})",
                 'debit': Decimal('0.00'),
                 'credit': pay.amount,
+            })
+
+        for credit_note in credit_notes:
+            entries.append({
+                'date': credit_note.created_at.date(),
+                'date_iso': str(credit_note.created_at.date()),
+                'timestamp': credit_note.created_at,
+                'timestamp_iso': credit_note.created_at.isoformat(),
+                'type': 'CREDIT_NOTE',
+                'reference': credit_note.credit_number,
+                'description': f"Credit note applied to {credit_note.invoice.invoice_number}: {credit_note.reason}",
+                'debit': Decimal('0.00'),
+                'credit': credit_note.amount,
             })
 
         entries.sort(key=lambda x: (x['date'], x['timestamp']))
