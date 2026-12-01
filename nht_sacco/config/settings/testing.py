@@ -2,6 +2,7 @@
 Testing settings for NHT-SMS.
 """
 
+import os
 from .base import *
 
 DEBUG = False
@@ -11,13 +12,18 @@ PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.MD5PasswordHasher',
 ]
 
-# Fast in-memory SQLite for rapid automated test runs
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': ':memory:',
+# Use PostgreSQL in CI when TEST_DATABASE_URL is supplied; retain fast in-memory
+# SQLite for local unit tests where no external database is configured.
+TEST_DATABASE_URL = os.getenv('TEST_DATABASE_URL', '').strip()
+if TEST_DATABASE_URL:
+    DATABASES = {'default': env.db_url_config(TEST_DATABASE_URL)}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': ':memory:',
+        }
     }
-}
 
 # In-memory email mailer
 MAILERS = {

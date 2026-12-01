@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
 from nht_sacco.apps.integrations.branding import DocumentBrandingService
+from nht_sacco.apps.integrations.services import ConfigurationService
 from nht_sacco.config.mui import render_mui_app
 from .daraja import DarajaClient
 from .models import ManualPaymentVoucher, Receipt
@@ -37,9 +39,10 @@ class MPesaCallbackView(View):
             if auth_header.startswith('Bearer '):
                 token = auth_header.split(' ', 1)[1]
 
-        expected_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', os.getenv('MPESA_CALLBACK_TOKEN', 'nht-mpesa-token-secret'))
+        fallback_token = getattr(settings, 'MPESA_CALLBACK_TOKEN', '') or os.getenv('MPESA_CALLBACK_TOKEN', '')
+        expected_token = ConfigurationService.get_secret('mpesa.callback_token', fallback=fallback_token)
 
-        if not token or token != expected_token:
+        if not expected_token or not token or not hmac.compare_digest(str(token), str(expected_token)):
             logger.warning("[Daraja Security] Unauthorized callback attempt from IP %s", request.META.get('REMOTE_ADDR'))
             AuditLog.objects.create(
                 actor=None,

@@ -5,11 +5,15 @@ Root URL Configuration for NHT-SMS.
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+import logging
+from django.db import connection
 from django.http import JsonResponse
 from django.views.generic import RedirectView
 from nht_sacco.apps.vehicles.views import VehicleQRVerificationView, ComplianceCardPublicVerifyView
 from nht_sacco.apps.payments.views import MPesaCallbackView
 from nht_sacco.apps.api.views_auth import SpaIndexView
+
+logger = logging.getLogger(__name__)
 
 def health_live(request):
     """Liveness probe: verifies application process is running."""
@@ -17,15 +21,15 @@ def health_live(request):
 
 def health_ready(request):
     """Readiness probe: verifies database connectivity."""
-    from django.db import connection
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1;")
             cursor.fetchone()
         db_status = 'connected'
         status_code = 200
-    except Exception as e:
-        db_status = f'error: {str(e)}'
+    except Exception:
+        logger.exception('Readiness probe database check failed')
+        db_status = 'unavailable'
         status_code = 503
 
     return JsonResponse({
