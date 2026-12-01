@@ -19,12 +19,14 @@ This review inspects selected deployment, Django configuration, payment, account
 6. **Manual voucher concurrency:** voucher review obtains a row-level lock before checking and changing the persisted record.
 7. **Private document access:** unauthorised document requests are audited and return the same not-found result as an unknown identifier, reducing document-existence disclosure. Download responses are marked private/no-store and set `X-Content-Type-Options: nosniff`.
 8. **Regression coverage:** added focused tests for readiness handling, payment callback security and private-document access denial.
+9. **RBAC regression coverage:** added tests for anonymous denial, administrator elevation, role boundaries, auditor read-only access, role-factory behaviour and member queryset scoping.
 
 ## Findings requiring follow-up
 
 | Priority | Area | Observation | Required verification or remediation |
 |---|---|---|---|
 | Critical | Production secrets | Base settings contain development defaults; production settings include startup validation. | Confirm every production process uses the production settings module and add negative startup tests for missing, weak, placeholder and reused keys. |
+| High | MFA enforcement | TOTP enrollment and verification endpoints exist, but the inspected session middleware does not enforce a completed MFA challenge on protected requests. | Design and test a complete password-plus-MFA login flow before claiming MFA is enforced. Avoid silently forcing enrollment without an approved recovery and rollout plan. |
 | High | Container deployment | Web and worker services share an image; migration execution must be coordinated during restarts. | Verify migration execution is single-writer and workers do not start against an incompatible schema. |
 | High | CI and database | PostgreSQL-backed CI is configured, but a green workflow run has not yet been evidenced here. | Confirm PostgreSQL integration tests and migration checks pass on the merged commit. |
 | High | Private documents | Download access is role- and ownership-checked. | Add end-to-end tests for owner access, staff-role boundaries, driver ownership, missing files and storage isolation. |
@@ -40,6 +42,7 @@ This review inspects selected deployment, Django configuration, payment, account
 - [x] Targeted configuration and application files inspected.
 - [x] Deployment/documentation and backend-hardening changes prepared in separate pull requests.
 - [x] Private-document access denial regression tests added.
+- [x] RBAC and member-queryset scope regression tests added.
 - [ ] GitHub Actions CI completed successfully for the current changes.
 - [ ] PostgreSQL integration tests completed.
 - [ ] Production deployment smoke test completed.
