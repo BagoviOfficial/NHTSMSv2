@@ -3,6 +3,7 @@ import hashlib
 import io
 import secrets
 import qrcode
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.forms import PasswordResetForm
@@ -24,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from nht_sacco.apps.accounts.models import User, UserRole, STAFF_ROLES, LoginHistory, MFARecoveryCode
+from nht_sacco.apps.integrations.models import InstallationState
 from nht_sacco.apps.accounts.permissions import (
     FINANCE_CHECKER_ROLES,
     IsSystemAdmin,
@@ -60,11 +62,15 @@ def _build_me_payload(user, request=None):
     if not user or not user.is_authenticated:
         return {
             'authenticated': False,
+            'setup_required': False,
             'csrf_token': csrf_token,
             'branding': branding,
         }
 
     role = UserRole.SUPER_ADMIN if user.is_superuser else user.role
+    setup_required = False
+    if getattr(settings, 'NHT_SETUP_REQUIRED', False) and (user.is_superuser or user.role == UserRole.SUPER_ADMIN):
+        setup_required = not InstallationState.objects.filter(key='default', is_complete=True).exists()
     allowed_sections = ROLE_CAPABILITIES.get(role, ['member-portal'])
     has_totp = TOTPDevice.objects.filter(user=user, confirmed=True).exists()
     mfa_verified = request is not None and request.session.get('mfa_verified_user_id') == str(user.pk)
@@ -74,6 +80,7 @@ def _build_me_payload(user, request=None):
 
     return {
         'authenticated': True,
+        'setup_required': setup_required,
         'mfa_required': mfa_required,
         'csrf_token': csrf_token,
         'user': {
