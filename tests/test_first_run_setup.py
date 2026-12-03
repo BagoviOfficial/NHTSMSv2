@@ -82,7 +82,12 @@ def test_setup_integrations_encrypt_secrets_and_never_return_them(setup_admin):
 @pytest.mark.django_db
 @override_settings(NHT_SETUP_REQUIRED=True)
 def test_complete_setup_requires_https_and_rotates_factory_callback_token(setup_admin):
-    CompanyProfile.get_active()
+    profile = CompanyProfile.get_active()
+    profile.physical_address = 'Mandera Town, Mandera County, Kenya'
+    profile.official_email = 'operations@example.test'
+    profile.phone_numbers = '+254712345678'
+    profile.updated_by = setup_admin
+    profile.save()
     client = APIClient()
     client.force_authenticate(setup_admin)
 
