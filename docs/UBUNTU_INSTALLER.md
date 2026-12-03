@@ -30,5 +30,5 @@ Do not run seed_sacco_admin on production: that legacy command creates predefine
 - The installer preserves an existing .env.production and refuses to update a checkout with uncommitted changes.
 - Docker named volumes hold persistent data. Never run docker compose down -v on a live installation.
 - Back up PostgreSQL and private media and test restoration before production use.
-- This change deploys the infrastructure and application. The separate WordPress-style browser setup wizard is a subsequent phase; initial administrator creation remains an interactive Django command.
+- The browser wizard is enabled on fresh installs by `NHT_SETUP_REQUIRED=True`; existing installations remain unchanged unless an administrator explicitly enables it. The first administrator must sign in before using the wizard.
 - Container health is not a substitute for SACCO acceptance testing, payment verification or a tested restore.
