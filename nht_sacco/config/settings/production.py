@@ -21,7 +21,7 @@ CACHES = {
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
 
-# In production, simulated notification mode is explicitly disabled
+# Simulation may be enabled for initial sandbox validation; disable it when live providers are configured.
 NOTIFICATION_SIMULATION_MODE = env.bool('NOTIFICATION_SIMULATION_MODE', False)
 
 # Production Email Mailer (defaults to SMTP unless explicitly overridden)
