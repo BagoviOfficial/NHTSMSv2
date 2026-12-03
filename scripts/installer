@@ -175,6 +175,8 @@ fi
 
 printf '\nNHT-SMS deployment completed.\n'
 if [[ -n "$DOMAIN" ]]; then printf 'URL: https://%s\n' "$DOMAIN"; else printf 'URL: https://%s (self-signed TLS)\n' "$PUBLIC_IP"; fi
-printf '\nCreate the first administrator interactively:\ncd %s\ndocker compose --env-file .env.production exec web python manage.py createsuperuser\n' "$APP_DIR"
+if [[ "$CREATE_ADMIN" =~ ^[Nn]$ ]]; then
+  printf '\nCreate the first administrator later with:\ncd %s\ndocker compose --env-file .env.production exec web python manage.py createsuperuser\n' "$APP_DIR"
+fi
 printf '\nDo NOT run seed_sacco_admin: it creates predictable sample accounts.\n'
 printf 'M-Pesa starts in sandbox. Live payments require authorised credentials.\nLog: %s\n' "$LOG_FILE"
