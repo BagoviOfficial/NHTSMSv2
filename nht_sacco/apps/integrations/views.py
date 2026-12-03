@@ -1,5 +1,7 @@
 import json
 from django.shortcuts import redirect
+from django.conf import settings
+from django.db import transaction
 from django.views import View
 from django.http import JsonResponse, HttpResponse
 from django.contrib import messages
@@ -24,6 +26,7 @@ from .models import (
     CompanyProfile,
     BrandingVersion,
     NumberSequence,
+    InstallationState,
 )
 from .crypto import CryptoService
 from .services import ConfigurationService
@@ -567,3 +570,203 @@ class CompanyProfileLogoAssetView(views.APIView):
         resp['Cache-Control'] = 'public, max-age=300'
         resp['X-Content-Type-Options'] = 'nosniff'
         return resp
+
+
+# ==============================================================================
+# First-run Setup Wizard API
+# ==============================================================================
+
+class SetupStatusAPIView(views.APIView):
+    """Expose setup state to an authenticated Super Administrator only."""
+    permission_classes = [IsSystemAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        state, _ = InstallationState.objects.get_or_create(key='default')
+        enabled = bool(getattr(settings, 'NHT_SETUP_REQUIRED', False))
+        return Response({
+            'enabled': enabled,
+            'completed': state.is_complete,
+            'setup_required': enabled and not state.is_complete,
+            'completed_at': state.completed_at,
+            'completed_by': state.completed_by.username if state.completed_by_id else None,
+        }, status=status.HTTP_200_OK)
+
+
+class SetupIntegrationsAPIView(views.APIView):
+    """
+    Initial provider configuration. Only an explicit allowlist is writable.
+    Secret values are encrypted by ConfigurationService and never returned.
+    Live M-Pesa activation is deliberately excluded from this first-run flow.
+    """
+    permission_classes = [IsSystemAdminUser]
+
+    FIELD_MAP = {
+        'daraja': {
+            'consumer_key': 'mpesa.consumer_key',
+            'consumer_secret': 'mpesa.consumer_secret',
+            'business_shortcode': 'mpesa.business_shortcode',
+            'passkey': 'mpesa.passkey',
+            'callback_token': 'mpesa.callback_token',
+        },
+        'sms': {
+            'username': 'sms.username',
+            'api_key': 'sms.api_key',
+            'sender_id': 'sms.sender_id',
+        },
+        'whatsapp': {
+            'api_token': 'whatsapp.api_token',
+            'phone_number_id': 'whatsapp.phone_number_id',
+            'business_account_id': 'whatsapp.business_account_id',
+            'webhook_verify_token': 'whatsapp.webhook_verify_token',
+        },
+        'smtp': {
+            'host': 'email.smtp_host',
+            'port': 'email.smtp_port',
+            'encryption': 'email.smtp_encryption',
+            'username': 'email.smtp_username',
+            'password': 'email.smtp_password',
+            'sender_name': 'email.sender_name',
+            'sender_email': 'email.sender_email',
+        },
+    }
+
+    @staticmethod
+    def _configured(key):
+        setting = SystemConfiguration.objects.filter(key=key).first()
+        if not setting or not setting.raw_value:
+            return False
+        if setting.is_secret:
+            plain = CryptoService.decrypt(setting.raw_value)
+            return bool(plain and plain != setting.default_value)
+        return str(setting.raw_value).strip() not in ('', str(setting.default_value).strip())
+
+    def get(self, request, *args, **kwargs):
+        return Response({
+            group: {
+                field: self._configured(key)
+                for field, key in fields.items()
+            }
+            for group, fields in self.FIELD_MAP.items()
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        payload = request.data
+        if not isinstance(payload, dict):
+            return Response({'error': 'Expected a JSON object of integration settings.'}, status=400)
+
+        updated = []
+        errors = []
+        for group, fields in self.FIELD_MAP.items():
+            values = payload.get(group, {})
+            if values is None:
+                continue
+            if not isinstance(values, dict):
+                errors.append(f'{group} settings must be an object.')
+                continue
+            for field, key in fields.items():
+                if field not in values:
+                    continue
+                value = str(values.get(field) or '').strip()
+                if not value:
+                    continue
+                setting = SystemConfiguration.objects.filter(key=key).first()
+                if not setting:
+                    errors.append(f'Configuration registry is missing {key}.')
+                    continue
+                try:
+                    ConfigurationService.set(
+                        key=key,
+                        value=value,
+                        user=request.user,
+                        reason='Initial setup wizard',
+                        ip_address=request.META.get('REMOTE_ADDR'),
+                        confirm_critical=True,
+                        enforce_approval=False,
+                    )
+                    updated.append(key)
+                except ValidationError as exc:
+                    errors.append(f'{field}: {" ".join(exc.messages)}')
+
+        # Keep all provider channels in non-production/test mode during onboarding.
+        for key, value in (
+            ('mpesa.environment', 'sandbox'),
+            ('sms.environment', 'sandbox'),
+        ):
+            setting = SystemConfiguration.objects.filter(key=key).first()
+            if setting:
+                ConfigurationService.set(
+                    key=key,
+                    value=value,
+                    user=request.user,
+                    reason='Initial setup wizard: safe provider defaults',
+                    ip_address=request.META.get('REMOTE_ADDR'),
+                    confirm_critical=True,
+                    enforce_approval=False,
+                )
+
+        if errors:
+            return Response({'error': ' '.join(errors), 'updated': updated}, status=400)
+        return Response({
+            'success': True,
+            'updated': updated,
+            'configured': self.get(request).data,
+            'message': 'Integration settings saved. Provider credentials are not returned by this endpoint.',
+        }, status=status.HTTP_200_OK)
+
+
+class CompleteSetupAPIView(views.APIView):
+    """Atomically close the first-run wizard after validating core SACCO details."""
+    permission_classes = [IsSystemAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        if not getattr(settings, 'NHT_SETUP_REQUIRED', False):
+            return Response({'error': 'The first-run setup wizard is disabled for this deployment.'}, status=409)
+
+        with transaction.atomic():
+            state, _ = InstallationState.objects.select_for_update().get_or_create(key='default')
+            if state.is_complete:
+                return Response({'success': True, 'completed': True, 'message': 'Initial setup has already been completed.'})
+
+            profile = CompanyProfile.get_active()
+            missing = [
+                label for label, value in (
+                    ('legal name', profile.legal_name),
+                    ('trading name', profile.trading_name),
+                    ('physical address', profile.physical_address),
+                    ('official email', profile.official_email),
+                    ('telephone number', profile.phone_numbers),
+                ) if not str(value or '').strip()
+            ]
+            if missing:
+                return Response(
+                    {'error': 'Complete the SACCO profile before finishing setup: ' + ', '.join(missing) + '.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            mpesa_environment = ConfigurationService.get_str('mpesa.environment', 'sandbox').lower()
+            if mpesa_environment not in ('sandbox', 'test'):
+                return Response(
+                    {'error': 'M-Pesa must remain in sandbox during first-run setup. Live activation is a separate authorised change.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            state.is_complete = True
+            state.completed_at = timezone.now()
+            state.completed_by = request.user
+            state.save(update_fields=['is_complete', 'completed_at', 'completed_by', 'updated_at'])
+
+        from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
+        AuditLog.log_action(
+            actor=request.user,
+            action=AuditAction.SYSTEM,
+            entity_type='INSTALLATION_SETUP',
+            entity_id='default',
+            outcome=AuditOutcome.SUCCESS,
+            notes='Completed the one-time NHT-SMS first-run setup wizard.',
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        return Response({
+            'success': True,
+            'completed': True,
+            'message': 'Initial setup is complete. The setup wizard is now locked.',
+        }, status=status.HTTP_200_OK)
