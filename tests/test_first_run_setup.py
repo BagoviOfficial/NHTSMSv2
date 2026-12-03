@@ -132,7 +132,7 @@ def test_setup_rejects_weak_callback_token_before_completion(setup_admin):
 @pytest.mark.django_db
 @override_settings(NHT_SETUP_REQUIRED=True)
 def test_setup_integration_writes_are_locked_after_completion(setup_admin):
-    InstallationState.objects.create(key='default', is_complete=True)
+    InstallationState.objects.filter(key='default').update(is_complete=True)
     client = APIClient()
     client.force_authenticate(setup_admin)
     response = client.post(
