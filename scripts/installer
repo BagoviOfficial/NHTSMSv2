@@ -107,8 +107,14 @@ if [[ ! -s "$CERT_DIR/fullchain.pem" || ! -s "$CERT_DIR/privkey.pem" ]]; then
   chmod 600 "$CERT_DIR/privkey.pem"
 fi
 
-log "Configuring UFW."
-ufw allow OpenSSH
+log "Configuring UFW while preserving the active SSH port."
+if command -v sshd >/dev/null 2>&1; then
+  SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')"
+  [[ -n "$SSH_PORT" ]] || SSH_PORT=22
+  ufw allow "$SSH_PORT/tcp"
+else
+  ufw allow OpenSSH
+fi
 ufw allow 80/tcp
 ufw allow 443/tcp
 if ! ufw status | grep -q "Status: active"; then ufw --force enable; fi
