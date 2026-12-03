@@ -55,6 +55,7 @@ def test_setup_status_is_enabled_until_completed(setup_admin):
 
 
 @pytest.mark.django_db
+@override_settings(NHT_SETUP_REQUIRED=True)
 def test_setup_integrations_encrypt_secrets_and_never_return_them(setup_admin):
     client = APIClient()
     client.force_authenticate(setup_admin)
@@ -112,3 +113,31 @@ def test_complete_setup_requires_https_and_rotates_factory_callback_token(setup_
     repeat = client.post('/settings/api/v1/setup/complete/', {}, format='json', secure=True)
     assert repeat.status_code == 200
     assert repeat.data['completed'] is True
+
+
+@pytest.mark.django_db
+@override_settings(NHT_SETUP_REQUIRED=True)
+def test_setup_rejects_weak_callback_token_before_completion(setup_admin):
+    client = APIClient()
+    client.force_authenticate(setup_admin)
+    response = client.post(
+        '/settings/api/v1/setup/integrations/',
+        {'daraja': {'callback_token': 'weak-token'}},
+        format='json',
+    )
+    assert response.status_code == 400
+    assert 'at least 32 characters' in response.data['error']
+
+
+@pytest.mark.django_db
+@override_settings(NHT_SETUP_REQUIRED=True)
+def test_setup_integration_writes_are_locked_after_completion(setup_admin):
+    InstallationState.objects.create(key='default', is_complete=True)
+    client = APIClient()
+    client.force_authenticate(setup_admin)
+    response = client.post(
+        '/settings/api/v1/setup/integrations/',
+        {'sms': {'username': 'should-not-save'}},
+        format='json',
+    )
+    assert response.status_code == 409
