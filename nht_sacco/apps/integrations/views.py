@@ -331,6 +331,8 @@ class ConfigurationImportAPIView(views.APIView):
     permission_classes = [IsSystemAdminUser]
 
     def post(self, request, *args, **kwargs):
+        if not getattr(settings, 'NHT_SETUP_REQUIRED', False) or InstallationState.objects.filter(key='default', is_complete=True).exists():
+            return Response({'error': 'The first-run setup wizard is closed.'}, status=409)
         payload = request.data
         if not isinstance(payload, dict):
             return Response({'error': 'Payload must be a JSON object.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -669,6 +671,9 @@ class SetupIntegrationsAPIView(views.APIView):
                     continue
                 value = str(values.get(field) or '').strip()
                 if not value:
+                    continue
+                if key == 'mpesa.callback_token' and len(value) < 32:
+                    errors.append('callback_token must contain at least 32 characters.')
                     continue
                 setting = SystemConfiguration.objects.filter(key=key).first()
                 if not setting:
