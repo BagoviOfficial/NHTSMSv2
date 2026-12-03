@@ -150,7 +150,8 @@ class SpaIndexView(View):
         return render_mui_app(
             request,
             is_admin_portal=bool(self.is_admin_portal),
-            page_title='Admin Dashboard' if self.is_admin_portal else 'Workspace',
+            initial_route='setup' if request.path.rstrip('/') == '/setup' else '',
+            page_title='First-run Setup' if request.path.rstrip('/') == '/setup' else ('Admin Dashboard' if self.is_admin_portal else 'Workspace'),
         )
 
 
