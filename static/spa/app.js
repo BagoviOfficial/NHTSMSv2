@@ -64,7 +64,7 @@ const STANDALONE_PUBLIC_ROUTES = new Set([
     'password-reset-complete',
 ]);
 
-const UNIVERSAL_AUTH_ROUTES = new Set(['profile', 'password-change', 'receipt-detail', 'setup']);
+const UNIVERSAL_AUTH_ROUTES = new Set(['profile', 'password-change', 'receipt-detail']);
 
 function getInitialRouteFromBootstrap() {
     return (window.__NHT_BOOTSTRAP__?.initial_route || '').trim();
@@ -222,7 +222,8 @@ function App() {
     } else {
         const allowed = new Set(me.allowed_sections || []);
         const PageComponent = ROUTE_MAP[route];
-        const isPermitted = Boolean(PageComponent) && (allowed.has(route) || UNIVERSAL_AUTH_ROUTES.has(route));
+        const isSetupAdmin = route === 'setup' && (me.user?.role === 'SUPER_ADMIN' || me.user?.is_superuser);
+        const isPermitted = Boolean(PageComponent) && (isSetupAdmin || allowed.has(route) || UNIVERSAL_AUTH_ROUTES.has(route));
 
         content = html`
             <${AppLayout}
