@@ -738,6 +738,14 @@ class CompleteSetupAPIView(views.APIView):
                     ('telephone number', profile.phone_numbers),
                 ) if not str(value or '').strip()
             ]
+            if not profile.updated_by_id:
+                missing.append('SACCO profile review')
+            if profile.physical_address == 'Northern Highways Plaza, Isiolo Town, Kenya':
+                missing.append('a real physical address')
+            if profile.official_email == 'info@northernhighways.co.ke':
+                missing.append('a real official email address')
+            if profile.phone_numbers == '+254 700 000 000':
+                missing.append('a real telephone number')
             if missing:
                 return Response(
                     {'error': 'Complete the SACCO profile before finishing setup: ' + ', '.join(missing) + '.'},
