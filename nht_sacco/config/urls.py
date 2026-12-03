@@ -76,6 +76,7 @@ urlpatterns = [
 
     # Unified REST API v1 & Modern Material UI SPA
     path('api/v1/', include('nht_sacco.apps.api.urls', namespace='api')),
+    path('setup/', SpaIndexView.as_view(), name='setup_wizard'),
     path('app/', SpaIndexView.as_view(), name='spa_index'),
     path('app/<path:route>/', SpaIndexView.as_view(), name='spa_route'),
 

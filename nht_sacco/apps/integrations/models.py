@@ -630,3 +630,28 @@ class BrandingVersion(models.Model):
         name = (self.profile_snapshot or {}).get('trading_name', 'Company Branding')
         return f"{name} - v{self.version_number}"
 
+
+
+class InstallationState(models.Model):
+    """Singleton record controlling the one-time first-run setup wizard."""
+
+    key = models.CharField(max_length=32, primary_key=True, default='default', editable=False)
+    is_complete = models.BooleanField(default=False, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='completed_installations',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'integrations_installation_state'
+        verbose_name = _('Installation State')
+        verbose_name_plural = _('Installation State')
+
+    def __str__(self):
+        return 'Initial setup complete' if self.is_complete else 'Initial setup pending'

@@ -69,7 +69,7 @@ import os, sys
 from pathlib import Path
 source, target = map(Path, sys.argv[1:])
 values = {
- "DEBUG":"False", "SECRET_KEY":os.environ["NHT_SECRET_KEY"],
+ "DEBUG":"False", "NHT_SETUP_REQUIRED":"True", "SECRET_KEY":os.environ["NHT_SECRET_KEY"],
  "ALLOWED_HOSTS":os.environ["NHT_ALLOWED_HOSTS"],
  "POSTGRES_PASSWORD":os.environ["NHT_DB_PASSWORD"],
  "DATABASE_URL":"postgresql://nht_sms_user:"+os.environ["NHT_DB_PASSWORD"]+"@db:5432/nht_sms_db",

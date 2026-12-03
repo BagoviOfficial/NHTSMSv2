@@ -20,8 +20,10 @@ import { SuperAdminConsolePage, SettingsCenterPage, AuditTrailPage, ReportsPage 
 import { PublicVerifyPage, ReceiptDetailPage } from './pages/public_pages.js';
 import { MfaChallengePage } from './pages/mfa.js';
 import { SecurityAlertsPage } from './pages/security_alerts.js';
+import { SetupWizardPage } from './pages/setup.js';
 
 const ROUTE_MAP = {
+    'setup': SetupWizardPage,
     'security-alerts': SecurityAlertsPage,
     'superadmin': SuperAdminConsolePage,
     'dashboard': DashboardPage,
@@ -74,7 +76,8 @@ function isAdminPortalContext() {
 
 function resolveDefaultRoute(payload) {
     const bootRoute = getInitialRouteFromBootstrap();
-    if (bootRoute && ROUTE_MAP[bootRoute] && bootRoute !== 'login') {
+    if (payload?.setup_required && (payload.user?.role === 'SUPER_ADMIN' || payload.user?.is_superuser)) return 'setup';
+    if (bootRoute && ROUTE_MAP[bootRoute] && bootRoute !== 'login' && bootRoute !== 'setup') {
         return bootRoute;
     }
     if (isAdminPortalContext() && (payload?.user?.role === 'SUPER_ADMIN' || payload?.user?.is_superuser)) {
@@ -120,7 +123,7 @@ function App() {
                 setRoute('mfa-challenge');
             } else if (data.authenticated) {
                 const def = resolveDefaultRoute(data);
-                setRoute(getHashRoute(def));
+                setRoute(data.setup_required ? 'setup' : getHashRoute(def));
             }
         } catch (err) {
             notify(err.message, 'error');
@@ -214,10 +217,13 @@ function App() {
                 </${MUI.Card}>
             </${MUI.Box}>
         `;
+    } else if (me.setup_required) {
+        content = html`<${SetupWizardPage} me=${me} notify=${notify} onRefreshMe=${syncMe} />`;
     } else {
         const allowed = new Set(me.allowed_sections || []);
         const PageComponent = ROUTE_MAP[route];
-        const isPermitted = Boolean(PageComponent) && (allowed.has(route) || UNIVERSAL_AUTH_ROUTES.has(route));
+        const isSetupAdmin = route === 'setup' && (me.user?.role === 'SUPER_ADMIN' || me.user?.is_superuser);
+        const isPermitted = Boolean(PageComponent) && (isSetupAdmin || allowed.has(route) || UNIVERSAL_AUTH_ROUTES.has(route));
 
         content = html`
             <${AppLayout}
