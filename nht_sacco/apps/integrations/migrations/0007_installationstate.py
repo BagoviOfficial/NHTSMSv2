@@ -4,6 +4,11 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def create_default_installation_state(apps, schema_editor):
+    InstallationState = apps.get_model('integrations', 'InstallationState')
+    InstallationState.objects.using(schema_editor.connection.alias).get_or_create(key='default')
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -28,4 +33,5 @@ class Migration(migrations.Migration):
                 'db_table': 'integrations_installation_state',
             },
         ),
+        migrations.RunPython(create_default_installation_state, migrations.RunPython.noop),
     ]
