@@ -18,7 +18,7 @@ sudo bash ./installer
 Provide a DNS domain and email for Let's Encrypt. Without a domain, the installer uses a temporary self-signed certificate; browsers will warn that it is untrusted.
 
 ## First administrator
-After the stack is healthy, run:
+The installer offers to create the first Super Administrator interactively. If you skip that step, run:
 ```bash
 cd /opt/nht-sms
 docker compose --env-file .env.production exec web python manage.py createsuperuser
