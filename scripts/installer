@@ -158,6 +158,15 @@ fi
 
 log "Running Django deployment checks."
 docker compose --env-file .env.production exec -T web python manage.py check --deploy || log "WARNING: Review Django deployment-check output."
+
+read -r -p "Create the first Super Administrator now? [Y/n]: " CREATE_ADMIN
+if [[ ! "$CREATE_ADMIN" =~ ^[Nn]$ ]]; then
+  docker compose --env-file .env.production exec web python manage.py createsuperuser
+  read -r -p "Enter the username you just created: " ADMIN_USERNAME
+  [[ -n "$ADMIN_USERNAME" ]] || fail "Administrator username cannot be blank."
+  docker compose --env-file .env.production exec -T -e NHT_INITIAL_ADMIN_USERNAME="$ADMIN_USERNAME" web python manage.py shell -c 'import os; from django.contrib.auth import get_user_model; User=get_user_model(); user=User.objects.get(username=os.environ["NHT_INITIAL_ADMIN_USERNAME"]); user.role="SUPER_ADMIN"; user.is_verified=True; user.save()'
+fi
+
 printf '\nNHT-SMS deployment completed.\n'
 if [[ -n "$DOMAIN" ]]; then printf 'URL: https://%s\n' "$DOMAIN"; else printf 'URL: https://%s (self-signed TLS)\n' "$PUBLIC_IP"; fi
 printf '\nCreate the first administrator interactively:\ncd %s\ndocker compose --env-file .env.production exec web python manage.py createsuperuser\n' "$APP_DIR"
