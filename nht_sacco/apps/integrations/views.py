@@ -752,6 +752,9 @@ class CompleteSetupAPIView(views.APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            mpesa_setting = SystemConfiguration.objects.filter(key='mpesa.environment').first()
+            mpesa_environment = (mpesa_setting.raw_value if mpesa_setting else 'sandbox').lower()
+
             # Replace factory callback placeholders with this validated HTTPS host and
             # a unique token. DarajaClient appends the token to the callback URL.
             if not request.is_secure():
