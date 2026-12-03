@@ -331,8 +331,6 @@ class ConfigurationImportAPIView(views.APIView):
     permission_classes = [IsSystemAdminUser]
 
     def post(self, request, *args, **kwargs):
-        if not getattr(settings, 'NHT_SETUP_REQUIRED', False) or InstallationState.objects.filter(key='default', is_complete=True).exists():
-            return Response({'error': 'The first-run setup wizard is closed.'}, status=409)
         payload = request.data
         if not isinstance(payload, dict):
             return Response({'error': 'Payload must be a JSON object.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -653,6 +651,8 @@ class SetupIntegrationsAPIView(views.APIView):
         }, status=status.HTTP_200_OK)
 
     def post(self, request, *args, **kwargs):
+        if not getattr(settings, 'NHT_SETUP_REQUIRED', False) or InstallationState.objects.filter(key='default', is_complete=True).exists():
+            return Response({'error': 'The first-run setup wizard is closed.'}, status=409)
         payload = request.data
         if not isinstance(payload, dict):
             return Response({'error': 'Expected a JSON object of integration settings.'}, status=400)
