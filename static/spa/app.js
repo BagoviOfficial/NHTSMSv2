@@ -77,7 +77,7 @@ function isAdminPortalContext() {
 function resolveDefaultRoute(payload) {
     const bootRoute = getInitialRouteFromBootstrap();
     if (payload?.setup_required && (payload.user?.role === 'SUPER_ADMIN' || payload.user?.is_superuser)) return 'setup';
-    if (bootRoute && ROUTE_MAP[bootRoute] && bootRoute !== 'login') {
+    if (bootRoute && ROUTE_MAP[bootRoute] && bootRoute !== 'login' && bootRoute !== 'setup') {
         return bootRoute;
     }
     if (isAdminPortalContext() && (payload?.user?.role === 'SUPER_ADMIN' || payload?.user?.is_superuser)) {
