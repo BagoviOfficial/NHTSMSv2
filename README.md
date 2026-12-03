@@ -153,7 +153,11 @@ docker compose ps
 docker compose logs -f web
 ```
 
-### 5.2 Bare-Metal Ubuntu VPS Deployment
+### 5.2 Automated Ubuntu VPS Installer
+
+For a guided Docker-based Ubuntu VPS deployment, see the [Ubuntu VPS Installer](docs/UBUNTU_INSTALLER.md) and run `sudo bash scripts/installer` from a trusted checkout.
+
+### 5.3 Bare-Metal Ubuntu VPS Deployment
 Refer to the comprehensive [Ubuntu VPS Deployment Guide](docs/DEPLOYMENT_GUIDE.md) for full step-by-step instructions covering Nginx, Let's Encrypt SSL/TLS, and Systemd services.
 
 ---
