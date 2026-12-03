@@ -1,4 +1,5 @@
 import json
+import secrets
 from django.shortcuts import redirect
 from django.conf import settings
 from django.db import transaction
@@ -743,7 +744,39 @@ class CompleteSetupAPIView(views.APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            mpesa_environment = ConfigurationService.get_str('mpesa.environment', 'sandbox').lower()
+            # Replace factory callback placeholders with this validated HTTPS host and
+            # a unique token. DarajaClient appends the token to the callback URL.
+            if not request.is_secure():
+                return Response(
+                    {'error': 'Complete the first-run setup over HTTPS so the payment callback URL is secure.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            callback_url = 'https://' + request.get_host() + '/api/v1/payments/mpesa/callback/'
+            callback_setting = SystemConfiguration.objects.filter(key='mpesa.callback_url').first()
+            if callback_setting:
+                ConfigurationService.set(
+                    key='mpesa.callback_url',
+                    value=callback_url,
+                    user=request.user,
+                    reason='Initial setup: bind payment callback to deployed HTTPS host',
+                    ip_address=request.META.get('REMOTE_ADDR'),
+                    confirm_critical=True,
+                    enforce_approval=False,
+                )
+            token_setting = SystemConfiguration.objects.filter(key='mpesa.callback_token').first()
+            if token_setting:
+                current_token = CryptoService.decrypt(token_setting.raw_value) if token_setting.is_secret else token_setting.raw_value
+                if not current_token or current_token == token_setting.default_value:
+                    ConfigurationService.set(
+                        key='mpesa.callback_token',
+                        value=secrets.token_urlsafe(48),
+                        user=request.user,
+                        reason='Initial setup: rotate factory callback token',
+                        ip_address=request.META.get('REMOTE_ADDR'),
+                        confirm_critical=True,
+                        enforce_approval=False,
+                    )
+
             if mpesa_environment not in ('sandbox', 'test'):
                 return Response(
                     {'error': 'M-Pesa must remain in sandbox during first-run setup. Live activation is a separate authorised change.'},
