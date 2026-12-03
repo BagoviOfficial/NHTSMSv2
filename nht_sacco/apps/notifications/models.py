@@ -105,6 +105,8 @@ class Notification(models.Model):
     status = models.CharField(max_length=20, choices=NotificationStatus.choices, default=NotificationStatus.QUEUED, db_index=True)
     external_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
     delivery_attempts = models.PositiveIntegerField(default=0)
+    retry_claim_token = models.UUIDField(null=True, blank=True, db_index=True)
+    retry_claimed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     error_message = models.TextField(blank=True, default="")
     sent_at = models.DateTimeField(null=True, blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)

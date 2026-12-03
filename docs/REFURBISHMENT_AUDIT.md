@@ -239,3 +239,13 @@ Do not interpret feature descriptions or historical project status claims as ind
 - Provider outcomes and their attempt log are persisted together in a database transaction.
 - Logs identify the notification and channel only; exception text and recipient details are not copied into failure logs.
 - Verification boundary: this change has not yet been exercised by the repository test suite or live provider integrations. The retry worker still needs a separate concurrency-safe claim/lease design; this phase does not provide exactly-once delivery.
+
+
+## Phase XXV — concurrency-safe notification retry claiming
+
+- Retry workers now claim a bounded batch inside a short database transaction using row-level locks with `skip_locked=True`; concurrent PostgreSQL workers therefore select disjoint eligible notification rows.
+- Claims carry a UUID token and timestamp. A 15-minute lease permits recovery of abandoned claims after a worker crash.
+- Claim fields are cleared when an attempt outcome is persisted, including bounded adapter failures. Before dispatch and again before writing an outcome, the worker verifies it still owns the claim; stale workers cannot overwrite a claim reclaimed by another worker.
+- Added indexed nullable claim fields and a migration to support efficient eligibility checks.
+- Delivery remains at-least-once, not exactly-once: if a provider accepts a message and the worker crashes before persisting the outcome, an expired lease can lead to another send. Provider-side idempotency keys and timeout/lease coordination remain necessary to reduce that risk.
+- Verification status: implementation and migration prepared for review; PostgreSQL concurrent-worker tests, migration execution, test suite and live provider behaviour have not been run here.
