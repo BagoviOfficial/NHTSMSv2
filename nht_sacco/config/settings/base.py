@@ -30,6 +30,7 @@ if env_file.exists():
 
 SECRET_KEY = env('SECRET_KEY')
 DEBUG = env('DEBUG')
+NHT_SETUP_REQUIRED = env.bool('NHT_SETUP_REQUIRED', default=False)
 ALLOWED_HOSTS = env('ALLOWED_HOSTS')
 
 # Application definition
