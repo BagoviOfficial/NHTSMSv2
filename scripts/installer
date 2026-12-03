@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# NHT-SMS Ubuntu VPS deployment installer
+set -Eeuo pipefail
+umask 077
+REPO_URL="https://github.com/BagoviOfficial/NHTSMSv2.git"
+APP_DIR="/opt/nht-sms"
+CERT_DIR="$APP_DIR/docker/nginx/certs"
+WEBROOT_DIR="$APP_DIR/docker/nginx/certbot"
+LOG_FILE="/var/log/nht-sms-installer.log"
+log(){ printf '\n[%s] %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG_FILE"; }
+fail(){ log "ERROR: $*"; exit 1; }
+trap 'fail "Stopped at line $LINENO; review $LOG_FILE."' ERR
+[[ "$EUID" -eq 0 ]] || fail "Run as root: sudo bash installer"
+. /etc/os-release
+[[ "$ID" == ubuntu ]] || fail "Ubuntu Server required."
+case "$VERSION_ID" in 22.04|24.04) ;; *) fail "Use Ubuntu 22.04 or 24.04 LTS." ;; esac
+case "$(dpkg --print-architecture)" in amd64|arm64) ;; *) fail "Only amd64 and arm64 are supported." ;; esac
+
+printf '\nNHT-SMS | Automated Ubuntu VPS Installer\n'
+printf 'Installs Docker, PostgreSQL, Redis, Celery, Nginx and NHT-SMS.\n'
+printf 'No sample users or predefined passwords will be created.\n\n'
+
+if [[ -e "$APP_DIR" && ! -d "$APP_DIR/.git" ]]; then fail "$APP_DIR exists and is not a Git repository."; fi
+export DEBIAN_FRONTEND=noninteractive
+log "Installing prerequisites and Docker Engine."
+apt-get update
+apt-get install -y ca-certificates curl gnupg git openssl ufw fail2ban certbot python3
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu %s stable\n' "$(dpkg --print-architecture)" "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker fail2ban
+
+if [[ -d "$APP_DIR/.git" ]]; then
+  [[ -z "$(git -C "$APP_DIR" status --porcelain)" ]] || fail "Existing checkout has uncommitted changes."
+  git -C "$APP_DIR" fetch origin
+  git -C "$APP_DIR" checkout main
+  git -C "$APP_DIR" pull --ff-only origin main
+else
+  log "Cloning the Bagovi NHT-SMS repository."
+  git clone --branch main --single-branch "$REPO_URL" "$APP_DIR"
+fi
+cd "$APP_DIR"
+
+DOMAIN=""
+CERT_EMAIL=""
+PUBLIC_IP="$(curl -4fsS --max-time 8 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
+[[ -n "$PUBLIC_IP" ]] || fail "Unable to determine server IP."
+if [[ ! -f .env.production ]]; then
+  read -r -p "Public domain (blank for IP/self-signed TLS): " DOMAIN
+  read -r -p "Let's Encrypt contact email (required for domain): " CERT_EMAIL
+  if [[ -n "$DOMAIN" ]]; then
+    [[ "$DOMAIN" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]] || fail "Invalid domain."
+    [[ -n "$CERT_EMAIL" ]] || fail "Certificate email is required."
+    ALLOWED_HOSTS="$DOMAIN,$PUBLIC_IP,localhost,127.0.0.1"
+    CALLBACK_URL="https://$DOMAIN/api/v1/payments/mpesa/callback/"
+  else
+    ALLOWED_HOSTS="$PUBLIC_IP,localhost,127.0.0.1"
+    CALLBACK_URL="https://$PUBLIC_IP/api/v1/payments/mpesa/callback/"
+  fi
+  export NHT_ALLOWED_HOSTS="$ALLOWED_HOSTS" NHT_DB_PASSWORD="$(openssl rand -hex 32)"
+  export NHT_SECRET_KEY="$(openssl rand -base64 54 | tr -d '\n')"
+  export NHT_ENCRYPTION_KEY="$(openssl rand -hex 32)" NHT_CALLBACK_TOKEN="$(openssl rand -hex 32)"
+  export NHT_CALLBACK_URL="$CALLBACK_URL"
+  python3 - .env.production.example .env.production <<'PY'
+import os, sys
+from pathlib import Path
+source, target = map(Path, sys.argv[1:])
+values = {
+ "DEBUG":"False", "SECRET_KEY":os.environ["NHT_SECRET_KEY"],
+ "ALLOWED_HOSTS":os.environ["NHT_ALLOWED_HOSTS"],
+ "POSTGRES_PASSWORD":os.environ["NHT_DB_PASSWORD"],
+ "DATABASE_URL":"postgresql://nht_sms_user:"+os.environ["NHT_DB_PASSWORD"]+"@db:5432/nht_sms_db",
+ "SETTINGS_ENCRYPTION_KEY":os.environ["NHT_ENCRYPTION_KEY"],
+ "MPESA_ENVIRONMENT":"sandbox", "MPESA_CALLBACK_URL":os.environ["NHT_CALLBACK_URL"],
+ "MPESA_CALLBACK_TOKEN":os.environ["NHT_CALLBACK_TOKEN"],
+ "SECURE_SSL_REDIRECT":"True", "SESSION_COOKIE_SECURE":"True",
+ "CSRF_COOKIE_SECURE":"True", "NOTIFICATION_SIMULATION_MODE":"True",
+}
+lines=source.read_text(encoding="utf-8").splitlines()
+out=[]; seen=set()
+for line in lines:
+ if "=" in line and not line.lstrip().startswith("#"):
+  key=line.split("=",1)[0].strip()
+  if key in values: out.append(key+"="+values[key]); seen.add(key); continue
+ out.append(line)
+for key,value in values.items():
+ if key not in seen: out.append(key+"="+value)
+target.write_text("\n".join(out)+"\n",encoding="utf-8"); target.chmod(0o600)
+PY
+  unset NHT_DB_PASSWORD NHT_SECRET_KEY NHT_ENCRYPTION_KEY NHT_CALLBACK_TOKEN
+else
+  log "Preserving existing .env.production."
+  read -r -p "Domain for TLS (blank to skip Let's Encrypt): " DOMAIN
+  read -r -p "Let's Encrypt contact email: " CERT_EMAIL
+fi
+chmod 600 .env.production
+mkdir -p "$CERT_DIR" "$WEBROOT_DIR"
+chmod 700 "$CERT_DIR" "$WEBROOT_DIR"
+
+if [[ ! -s "$CERT_DIR/fullchain.pem" || ! -s "$CERT_DIR/privkey.pem" ]]; then
+  if [[ -n "$DOMAIN" ]]; then CN="$DOMAIN"; SAN="DNS:$DOMAIN,IP:$PUBLIC_IP"; else CN="$PUBLIC_IP"; SAN="IP:$PUBLIC_IP"; fi
+  log "Creating temporary TLS certificate for initial Nginx startup."
+  openssl req -x509 -nodes -newkey rsa:3072 -days 30 -keyout "$CERT_DIR/privkey.pem" -out "$CERT_DIR/fullchain.pem" -subj "/CN=$CN" -addext "subjectAltName=$SAN"
+  chmod 600 "$CERT_DIR/privkey.pem"
+fi
+
+log "Configuring UFW while preserving the active SSH port."
+if command -v sshd >/dev/null 2>&1; then
+  SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')"
+  [[ -n "$SSH_PORT" ]] || SSH_PORT=22
+  ufw allow "$SSH_PORT/tcp"
+else
+  ufw allow OpenSSH
+fi
+ufw allow 80/tcp
+ufw allow 443/tcp
+if ! ufw status | grep -q "Status: active"; then ufw --force enable; fi
+
+log "Validating Compose and starting services."
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up -d --build
+READY=0
+for attempt in $(seq 1 60); do
+  if curl -kfsS --max-time 5 https://127.0.0.1/health/ready/ >/dev/null 2>&1; then READY=1; break; fi
+  sleep 5
+done
+if [[ "$READY" -ne 1 ]]; then
+  docker compose --env-file .env.production logs --tail=100 web db redis nginx
+  fail "Application did not become ready."
+fi
+
+if [[ -n "$DOMAIN" ]]; then
+  log "Requesting Let's Encrypt certificate."
+  if certbot certonly --webroot -w "$WEBROOT_DIR" -d "$DOMAIN" --email "$CERT_EMAIL" --agree-tos --non-interactive --keep-until-expiring; then
+    install -m 0644 "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" "$CERT_DIR/fullchain.pem"
+    install -m 0600 "/etc/letsencrypt/live/$DOMAIN/privkey.pem" "$CERT_DIR/privkey.pem"
+    docker compose --env-file .env.production exec -T nginx nginx -s reload
+    install -d -m 0700 /etc/nht-sms
+    printf 'NHT_TLS_DOMAIN=%s\n' "$DOMAIN" > /etc/nht-sms/tls.conf
+    chmod 600 /etc/nht-sms/tls.conf
+    cat > /usr/local/sbin/nht-sms-deploy-cert <<'HOOK'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+APP_DIR="/opt/nht-sms"
+DOMAIN="$(cut -d= -f2- /etc/nht-sms/tls.conf)"
+install -m 0644 "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" "$APP_DIR/docker/nginx/certs/fullchain.pem"
+install -m 0600 "/etc/letsencrypt/live/$DOMAIN/privkey.pem" "$APP_DIR/docker/nginx/certs/privkey.pem"
+cd "$APP_DIR"
+docker compose --env-file .env.production exec -T nginx nginx -s reload
+HOOK
+    chmod 750 /usr/local/sbin/nht-sms-deploy-cert
+    install -d /etc/letsencrypt/renewal-hooks/deploy
+    ln -sf /usr/local/sbin/nht-sms-deploy-cert /etc/letsencrypt/renewal-hooks/deploy/nht-sms
+    systemctl enable --now certbot.timer 2>/dev/null || true
+  else
+    log "WARNING: Let's Encrypt failed; self-signed certificate remains. Check DNS and TCP 80/443."
+  fi
+else
+  log "No domain supplied; HTTPS uses a browser-untrusted self-signed certificate."
+fi
+
+log "Running Django deployment checks."
+docker compose --env-file .env.production exec -T web python manage.py check --deploy || log "WARNING: Review Django deployment-check output."
+
+read -r -p "Create the first Super Administrator now? [Y/n]: " CREATE_ADMIN
+if [[ ! "$CREATE_ADMIN" =~ ^[Nn]$ ]]; then
+  docker compose --env-file .env.production exec web python manage.py createsuperuser
+  read -r -p "Enter the username you just created: " ADMIN_USERNAME
+  [[ -n "$ADMIN_USERNAME" ]] || fail "Administrator username cannot be blank."
+  docker compose --env-file .env.production exec -T -e NHT_INITIAL_ADMIN_USERNAME="$ADMIN_USERNAME" web python manage.py shell -c 'import os; from django.contrib.auth import get_user_model; User=get_user_model(); user=User.objects.get(username=os.environ["NHT_INITIAL_ADMIN_USERNAME"]); user.role="SUPER_ADMIN"; user.is_verified=True; user.save()'
+fi
+
+printf '\nNHT-SMS deployment completed.\n'
+if [[ -n "$DOMAIN" ]]; then printf 'URL: https://%s\n' "$DOMAIN"; else printf 'URL: https://%s (self-signed TLS)\n' "$PUBLIC_IP"; fi
+if [[ "$CREATE_ADMIN" =~ ^[Nn]$ ]]; then
+  printf '\nCreate the first administrator later with:\ncd %s\ndocker compose --env-file .env.production exec web python manage.py createsuperuser\n' "$APP_DIR"
+fi
+printf '\nDo NOT run seed_sacco_admin: it creates predictable sample accounts.\n'
+printf 'M-Pesa starts in sandbox. Live payments require authorised credentials.\nLog: %s\n' "$LOG_FILE"

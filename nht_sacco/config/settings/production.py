@@ -21,8 +21,8 @@ CACHES = {
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
 
-# In production, simulated notification mode is explicitly disabled
-NOTIFICATION_SIMULATION_MODE = False
+# Simulation may be enabled for initial sandbox validation; disable it when live providers are configured.
+NOTIFICATION_SIMULATION_MODE = env.bool('NOTIFICATION_SIMULATION_MODE', False)
 
 # Production Email Mailer (defaults to SMTP unless explicitly overridden)
 MAILERS = {
@@ -60,7 +60,7 @@ STORAGES = {
 }
 
 # Daraja Production Configuration
-MPESA_ENVIRONMENT = env('MPESA_ENVIRONMENT', default='live')
+MPESA_ENVIRONMENT = env('MPESA_ENVIRONMENT', default='sandbox').lower()
 
 
 def validate_production_secrets():
@@ -74,7 +74,7 @@ def validate_production_secrets():
     secret_key = env('SECRET_KEY', default='')
     if not secret_key:
         errors.append("SECRET_KEY is missing in production environment.")
-    elif secret_key.startswith('django-insecure-') or 'change-me' in secret_key or len(secret_key) < 50:
+    elif secret_key.startswith(('django-insecure-', 'generate-', 'replace_', 'your_')) or 'change-me' in secret_key or len(secret_key) < 50:
         errors.append("Insecure SECRET_KEY detected: must be at least 50 characters and not use default placeholders.")
 
     # 2. Allowed Hosts Validation
@@ -86,24 +86,29 @@ def validate_production_secrets():
     db_url = env('DATABASE_URL', default='')
     if not db_url:
         errors.append("DATABASE_URL is required in production environment.")
-    elif 'postgresql://u0_a366:@localhost' in db_url:
+    elif 'postgresql://u0_a366:@localhost' in db_url or any(marker in db_url.lower() for marker in ('your_', 'replace_with_', 'change_me')):
         errors.append("DATABASE_URL cannot use local unauthenticated dev credentials in production.")
 
-    # 4. Safaricom Daraja Credentials Validation
-    mpesa_key = env('MPESA_CONSUMER_KEY', default='')
-    mpesa_secret = env('MPESA_CONSUMER_SECRET', default='')
-    mpesa_passkey = env('MPESA_PASSKEY', default='')
-    mpesa_token = env('MPESA_CALLBACK_TOKEN', default='')
-    sandbox_passkey = 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919'
+    # 4. Validate the selected Daraja environment. Sandbox is permitted for
+    # initial deployment; genuine credentials are mandatory in live mode.
+    if MPESA_ENVIRONMENT not in ('sandbox', 'live'):
+        errors.append("MPESA_ENVIRONMENT must be either 'sandbox' or 'live'.")
 
-    if not mpesa_key or mpesa_key == 'sandbox_key':
-        errors.append("MPESA_CONSUMER_KEY is missing or using sandbox placeholder in production.")
-    if not mpesa_secret or mpesa_secret == 'sandbox_secret':
-        errors.append("MPESA_CONSUMER_SECRET is missing or using sandbox placeholder in production.")
-    if not mpesa_passkey or mpesa_passkey == sandbox_passkey:
-        errors.append("MPESA_PASSKEY is missing or using default Safaricom sandbox passkey in production.")
-    if not mpesa_token or mpesa_token in ('nht-mpesa-token-secret', 'change-to-a-cryptographic-callback-token'):
-        errors.append("MPESA_CALLBACK_TOKEN must be set to a strong cryptographic secret in production.")
+    mpesa_token = env('MPESA_CALLBACK_TOKEN', default='')
+    if len(mpesa_token) < 32 or mpesa_token.startswith(('your_', 'replace_', 'change-me')) or mpesa_token in ('nht-mpesa-token-secret', 'change-to-a-cryptographic-callback-token'):
+        errors.append("MPESA_CALLBACK_TOKEN must be a unique cryptographic token of at least 32 characters.")
+
+    if MPESA_ENVIRONMENT == 'live':
+        mpesa_key = env('MPESA_CONSUMER_KEY', default='')
+        mpesa_secret = env('MPESA_CONSUMER_SECRET', default='')
+        mpesa_passkey = env('MPESA_PASSKEY', default='')
+        sandbox_passkey = 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919'
+        if not mpesa_key or mpesa_key == 'sandbox_key':
+            errors.append("MPESA_CONSUMER_KEY is missing or using sandbox placeholder in live mode.")
+        if not mpesa_secret or mpesa_secret == 'sandbox_secret':
+            errors.append("MPESA_CONSUMER_SECRET is missing or using sandbox placeholder in live mode.")
+        if not mpesa_passkey or mpesa_passkey == sandbox_passkey:
+            errors.append("MPESA_PASSKEY is missing or using the default Safaricom sandbox passkey in live mode.")
 
     # 5. Configuration Encryption Key Independence
     enc_key = env('SETTINGS_ENCRYPTION_KEY', default='')
@@ -113,7 +118,7 @@ def validate_production_secrets():
         errors.append("SETTINGS_ENCRYPTION_KEY must be at least 32 characters in length.")
     elif enc_key == secret_key:
         errors.append("SETTINGS_ENCRYPTION_KEY must be strictly independent and not identical to SECRET_KEY.")
-    elif 'change-me' in enc_key or 'default' in enc_key:
+    elif 'change-me' in enc_key or 'default' in enc_key or enc_key.startswith(('your_', 'replace_')):
         errors.append("Insecure SETTINGS_ENCRYPTION_KEY detected: cannot use development default placeholders.")
 
     if errors:
