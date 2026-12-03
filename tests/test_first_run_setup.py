@@ -48,7 +48,7 @@ def test_setup_status_is_enabled_until_completed(setup_admin):
     assert response.data['enabled'] is True
     assert response.data['setup_required'] is True
 
-    InstallationState.objects.create(key='default', is_complete=True)
+    InstallationState.objects.filter(key='default').update(is_complete=True)
     response = client.get('/settings/api/v1/setup/status/')
     assert response.data['completed'] is True
     assert response.data['setup_required'] is False
