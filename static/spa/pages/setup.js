@@ -20,7 +20,7 @@ const EMPTY_INTEGRATIONS = {
     daraja: { consumer_key: '', consumer_secret: '', business_shortcode: '', passkey: '', callback_token: '' },
     sms: { username: '', api_key: '', sender_id: '' },
     whatsapp: { api_token: '', phone_number_id: '', business_account_id: '', webhook_verify_token: '' },
-    smtp: { host: '', port: '587', encryption: 'STARTTLS', username: '', password: '', sender_name: '', sender_email: '' },
+    smtp: { host: '', port: '587', encryption: 'TLS', username: '', password: '', sender_name: '', sender_email: '' },
 };
 
 function Field(props) {
@@ -168,7 +168,7 @@ export function SetupWizardPage({ me, notify, onRefreshMe }) {
         h(Field, { label: 'SMTP host', value: integrations.smtp.host, onChange: (v) => updateIntegration('smtp', 'host', v) }),
         h(Field, { label: 'SMTP port', value: integrations.smtp.port, onChange: (v) => updateIntegration('smtp', 'port', v) }),
         h(MUI.TextField, { select: true, fullWidth: true, size: 'small', label: 'Encryption', value: integrations.smtp.encryption, onChange: (e) => updateIntegration('smtp', 'encryption', e.target.value) },
-            h(MUI.MenuItem, { value: 'STARTTLS' }, 'STARTTLS'),
+            h(MUI.MenuItem, { value: 'TLS' }, 'TLS (STARTTLS)'),
             h(MUI.MenuItem, { value: 'SSL' }, 'SSL/TLS'),
             h(MUI.MenuItem, { value: 'NONE' }, 'None')
         ),
