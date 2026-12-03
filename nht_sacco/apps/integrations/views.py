@@ -759,6 +759,11 @@ class CompleteSetupAPIView(views.APIView):
 
             mpesa_setting = SystemConfiguration.objects.filter(key='mpesa.environment').first()
             mpesa_environment = (mpesa_setting.raw_value if mpesa_setting else 'sandbox').lower()
+            if mpesa_environment not in ('sandbox', 'test'):
+                return Response(
+                    {'error': 'M-Pesa must remain in sandbox during first-run setup. Live activation is a separate authorised change.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             # Replace factory callback placeholders with this validated HTTPS host and
             # a unique token. DarajaClient appends the token to the callback URL.
@@ -792,12 +797,6 @@ class CompleteSetupAPIView(views.APIView):
                         confirm_critical=True,
                         enforce_approval=False,
                     )
-
-            if mpesa_environment not in ('sandbox', 'test'):
-                return Response(
-                    {'error': 'M-Pesa must remain in sandbox during first-run setup. Live activation is a separate authorised change.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
             state.is_complete = True
             state.completed_at = timezone.now()
