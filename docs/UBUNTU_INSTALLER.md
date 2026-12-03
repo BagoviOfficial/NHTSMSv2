@@ -18,7 +18,7 @@ sudo bash ./installer
 Provide a DNS domain and email for Let's Encrypt. Without a domain, the installer uses a temporary self-signed certificate; browsers will warn that it is untrusted.
 
 ## First administrator
-The installer offers to create the first Super Administrator interactively. If you skip that step, run:
+The installer offers to create the first Super Administrator interactively. Fresh installs enable the browser-based first-run wizard automatically. After signing in as the Super Administrator, open `https://your-domain/setup/` (or `https://server-ip/setup/`) to configure the SACCO profile and optional integrations. The wizard keeps M-Pesa in sandbox and locks itself after completion. If you skip administrator creation, run:
 ```bash
 cd /opt/nht-sms
 docker compose --env-file .env.production exec web python manage.py createsuperuser
